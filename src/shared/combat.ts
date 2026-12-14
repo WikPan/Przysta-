@@ -30,6 +30,8 @@ export const conditionNames = {
   guided: 'Guiding Bolt',
   crusherExposed: 'Odsłonięcie (Crusher)',
   slowed: 'Spowolnienie',
+  healingBlocked: 'Blokada leczenia (Chill Touch)',
+  shocked: 'Brak reakcji (Shocking Grasp)',
 } as const;
 export const conditionIds = Object.keys(conditionNames) as [
   keyof typeof conditionNames,
@@ -80,6 +82,7 @@ export type CastIntent = {
   slotSource?: 'spellcasting' | 'pact' | 'item' | 'invocation' | 'ancestry';
   itemId?: string;
   metamagic?: import('./magic.js').Metamagic;
+  polearmBonus?: boolean;
   maneuver?: string;
   repelAll?: boolean;
   reactionTo?: string;
@@ -95,6 +98,7 @@ const actorSchema = z.object({
   reaction: z.boolean(),
   attacks: z.number().int().min(0).max(20),
   attackAction: z.boolean(),
+  attackWeapons: z.array(z.string()).max(40).optional(),
   moved: z.number().min(0),
   walked: z.number().min(0).optional(),
   bonusSpell: z.boolean(),

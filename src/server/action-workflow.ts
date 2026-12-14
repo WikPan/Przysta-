@@ -158,7 +158,14 @@ function mayReact(state: Campaign, entry: ChatEntry) {
   return state.characters.some((c) => {
     const actor = state.combat.actors.find((a) => a.id === c.id),
       token = state.scene.tokens.find((t) => t.id === c.id);
-    if (!actor?.reaction || !c.hp.current || !token?.visible || !origin || c.id === a.characterId)
+    if (
+      state.combat.effects.some((e) => e.actorId === c.id && e.condition === 'shocked') ||
+      !actor?.reaction ||
+      !c.hp.current ||
+      !token?.visible ||
+      !origin ||
+      c.id === a.characterId
+    )
       return false;
     const available = (level: number) =>
       c.slots.some((s, i) => i + 1 >= level && s.remaining > 0) ||

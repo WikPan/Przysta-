@@ -1,5 +1,6 @@
+import { ArcaneRecoveryPanel } from './ArcaneRecoveryPanel';
 import { useState } from 'react';
-import { BookOpen, Sparkles, Sword, WandSparkles, PanelRightClose } from 'lucide-react';
+import { BookOpen, Sparkles, Sword, WandSparkles, PanelRightClose, RotateCcw } from 'lucide-react';
 import type { Character } from '../shared/characters';
 import { metamagicNames, type Metamagic } from '../shared/magic';
 import type { Session } from './useSession';
@@ -27,7 +28,8 @@ export function ClassAbilityRibbon({
   repelling: boolean;
   chooseRepelling: (value: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false),
+    [recoveryOpen, setRecoveryOpen] = useState(false);
   const sorcery = c.resources.find((r) => r.id === 'sorcery-points');
   const superiority = c.resources.find((r) => r.id === 'superiority');
   const invocations = c.progression?.choices.invocations ?? [];
@@ -36,10 +38,36 @@ export function ClassAbilityRibbon({
       className={`ability-ribbon ${open ? 'is-open' : ''}`}
       aria-label="Panel zdolności klasowych"
     >
+      {c.resources.some((r) => r.id === 'arcane-recovery') && (
+        <button
+          className="button secondary ability-tab recovery-tab"
+          aria-expanded={recoveryOpen}
+          onClick={() => {
+            setRecoveryOpen(!recoveryOpen);
+            setOpen(false);
+          }}
+          title="Arcane Recovery — wybierz odzyskiwane kręgi"
+        >
+          <BookOpen size={18} />
+          <RotateCcw size={13} /> Arcane Recovery{' '}
+          <small>{c.resources.find((r) => r.id === 'arcane-recovery')?.remaining}/1</small>
+        </button>
+      )}
+      {recoveryOpen && (
+        <ArcaneRecoveryPanel
+          c={c}
+          session={session}
+          notify={notify}
+          close={() => setRecoveryOpen(false)}
+        />
+      )}
       <button
         className="button secondary ability-tab"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          setOpen(!open);
+          setRecoveryOpen(false);
+        }}
       >
         {open ? <PanelRightClose size={16} /> : <Sparkles size={16} />} Zdolności
         {(meta !== 'none' || maneuver !== 'none' || repelling) && (

@@ -1,9 +1,12 @@
+import { sniperSpellChoices } from './feat-spells.js';
+import { priorGrowth } from './growth.js';
 import { genieKinds } from './attack-riders.js';
 import {
   applyFeatDevelopment,
   projectFeatScores,
   featSkills,
   featAbilities,
+  featScoreOptions,
 } from './feat-development.js';
 import { applyAncestry, ancestrySkills } from './ancestry.js';
 import { availableClassSpell, magicalSecrets, alwaysPrepared } from './class-spells.js';
@@ -138,6 +141,22 @@ export const skilledToolChoices = [
 ];
 export function featChoiceErrors(p: Progression) {
   const errors: string[] = [];
+  if (p.feats.includes('spell-sniper')) {
+    const [classId, id] = p.choices['feat:spell-sniper'] ?? [];
+    if (!classId || !sniperSpellChoices(classId).some((s) => s.id === id))
+      errors.push('Spell Sniper: wybierz klasę i sztuczkę wymagającą ataku.');
+  }
+  for (const id of p.feats) {
+    const options = featScoreOptions[id];
+    if (
+      options?.length > 1 &&
+      !['crusher', 'resilient'].includes(id) &&
+      ((p.choices[`feat:${id}`]?.length ?? 0) !== 1 ||
+        !options.includes(p.choices[`feat:${id}`]?.[0] as never))
+    )
+      errors.push(`${id}: wybierz cechę dla premii +1.`);
+  }
+
   if (
     p.feats.includes('crusher') &&
     ((p.choices['feat:crusher']?.length ?? 0) !== 1 ||
@@ -280,7 +299,7 @@ export function spellLimits(
 }
 
 export function developmentErrors(p: Progression, scores: Character['abilities']) {
-  if (!p.choices.guided?.length) return [];
+  if (!p.choices.guided?.length) return featChoiceErrors(p);
   const errors: string[] = [...featChoiceErrors(p)];
   if (
     p.classes.some((cl) => cl.classId === 'warlock' && cl.subclassId === 'genie') &&
@@ -532,13 +551,13 @@ export function projectedDevelopmentScores(
   old?: Progression | null,
 ) {
   const next = { ...scores };
-  if (!p.choices.guided?.length) return next;
   for (const cl of p.classes)
     for (const level of asiLevels(cl.classId).filter((n) => n <= cl.level)) {
       const key = `asi:${cl.classId}:${level}`;
       if (
-        (old?.choices.guided?.length || old?.choices.appliedASI?.includes(key)) &&
-        old?.choices[key]?.length
+        priorGrowth(old, cl.classId, level) ||
+        ((old?.choices.guided?.length || old?.choices.appliedASI?.includes(key)) &&
+          old?.choices[key]?.length)
       )
         continue;
       for (const a of p.choices[key] ?? [])
@@ -555,20 +574,21 @@ export function applyDevelopment(c: Character, old?: Progression | null) {
     old.choices.genieKind.join() !== (p.choices.genieKind ?? []).join()
   )
     throw Error('Rodzaj patrona Genie jest zapisany. Zmianę rozlicz z DM-em.');
-  if (!p.choices.guided?.length) return;
   for (const cl of p.classes)
     for (const level of asiLevels(cl.classId).filter((n) => n <= cl.level)) {
       const key = `asi:${cl.classId}:${level}`,
         value = p.choices[key] ?? [];
       if (
-        (old?.choices.guided?.length || old?.choices.appliedASI?.includes(key)) &&
-        old?.choices[key]?.length
+        priorGrowth(old, cl.classId, level) ||
+        ((old?.choices.guided?.length || old?.choices.appliedASI?.includes(key)) &&
+          old?.choices[key]?.length)
       ) {
-        if (old.choices[key].join() !== value.join())
+        if (old?.choices[key]?.length && old.choices[key].join() !== value.join())
           throw Error('Poprzednie ASI są zapisane. Zmianę rozlicz z DM-em w edytorze karty.');
         continue;
       }
       p.choices.appliedASI = [...new Set([...(p.choices.appliedASI ?? []), key])];
+      if (!value.length && !p.choices.guided?.length) continue;
       if (value[0] === 'feat') {
         if (value[1] && !p.feats.includes(value[1])) p.feats.push(value[1]);
         continue;
@@ -582,6 +602,7 @@ export function applyDevelopment(c: Character, old?: Progression | null) {
       }
     }
   applyFeatDevelopment(c, old);
+  if (!p.choices.guided?.length) return;
   for (const skill of [...(p.choices.skills ?? []), ...(p.choices.backgroundSkills ?? [])])
     c.skillRanks[skill] = Math.max(1, c.skillRanks[skill] ?? 0);
   for (const skill of p.choices.expertise ?? []) c.skillRanks[skill] = 2;

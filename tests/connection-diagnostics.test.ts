@@ -80,9 +80,16 @@ describe('local themes', () => {
         interfaceMotion: false,
         otherRolls: false,
       }),
-    ).toEqual({ theme: 'forest', animations: false, interfaceMotion: false, otherRolls: false });
+    ).toEqual({
+      theme: 'forest',
+      animations: false,
+      interfaceMotion: false,
+      otherRolls: false,
+      readingSize: 'comfortable',
+    });
     expect(parsePreferences({ theme: 'not-a-theme', animations: 'false' })).toEqual({
       theme: 'graphite',
+      readingSize: 'comfortable',
       animations: true,
       interfaceMotion: true,
       otherRolls: true,

@@ -1,6 +1,9 @@
+import { sniperSpellChoices } from '../shared/feat-spells';
 import { SpellChoiceSigil } from './SpellTags';
+import { GrowthChoices } from './GrowthChoices';
+import { growthErrors } from '../shared/growth';
 import { genieKinds } from '../shared/attack-riders';
-import { featSkills } from '../shared/feat-development';
+import { featSkills, featScoreOptions } from '../shared/feat-development';
 import { HoverCard } from './Inspect';
 import { SpellPreview } from './SpellPreview';
 import { ancestryTraits, ancestrySkills } from '../shared/ancestry';
@@ -14,7 +17,6 @@ import { spellLists } from '../shared/spell-lists';
 import {
   spellLimits,
   expertiseCount,
-  asiLevels,
   developmentErrors,
   extraLanguageCount,
   languageChoices,
@@ -111,6 +113,85 @@ export function DevelopmentChoices({
   return (
     <section className="development-choices">
       <h3>Wybory rozwoju</h3>
+      <GrowthChoices
+        plan={p}
+        previous={previous}
+        allowFeats={allowFeats}
+        activePacks={activePacks}
+        change={change}
+      />
+      {p.feats
+        .filter((id) => !['resilient', 'crusher'].includes(id) && !!featScoreOptions[id])
+        .map((id) => (
+          <fieldset className="feat-choice" key={id} disabled={!!previous?.feats.includes(id)}>
+            <legend>{feats.find((f) => f.id === id)?.name} · premia cechy</legend>
+            {featScoreOptions[id].length === 1 ? (
+              <p>{abilityNames[featScoreOptions[id][0]]} +1 (maks. 20), automatycznie.</p>
+            ) : (
+              <select
+                aria-label={`Atrybut ${feats.find((f) => f.id === id)?.name}`}
+                value={p.choices[`feat:${id}`]?.[0] ?? ''}
+                onChange={(e) => set(`feat:${id}`, [e.target.value])}
+              >
+                <option value="">Wybierz cechę +1…</option>
+                {featScoreOptions[id].map((a) => (
+                  <option key={a} value={a}>
+                    {abilityNames[a]} +1
+                  </option>
+                ))}
+              </select>
+            )}
+          </fieldset>
+        ))}
+      {p.feats.includes('spell-sniper') && (
+        <fieldset
+          className="feat-choice"
+          disabled={!!previous?.choices['feat:spell-sniper']?.length}
+        >
+          <legend>Spell Sniper · dodatkowa sztuczka</legend>
+          <label>
+            Lista klasy
+            <select
+              aria-label="Klasa Spell Sniper"
+              value={p.choices['feat:spell-sniper']?.[0] ?? ''}
+              onChange={(e) => set('feat:spell-sniper', [e.target.value, ''])}
+            >
+              <option value="">Wybierz klasę…</option>
+              {['bard', 'cleric', 'druid', 'sorcerer', 'warlock', 'wizard']
+                .filter((id) => sniperSpellChoices(id).length)
+                .map((id) => (
+                  <option key={id} value={id}>
+                    {id}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            Sztuczka z atakiem
+            <select
+              aria-label="Sztuczka Spell Sniper"
+              value={p.choices['feat:spell-sniper']?.[1] ?? ''}
+              onChange={(e) =>
+                set('feat:spell-sniper', [
+                  p.choices['feat:spell-sniper']?.[0] ?? '',
+                  e.target.value,
+                ])
+              }
+            >
+              <option value="">Wybierz sztuczkę…</option>
+              {sniperSpellChoices(p.choices['feat:spell-sniper']?.[0] ?? '').map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p>
+            Dwukrotny liczbowy zasięg czarów z atakiem oraz ignorowanie half / three-quarters cover
+            dla dystansowych ataków zaklęciami.
+          </p>
+        </fieldset>
+      )}
       <details className="ancestry-preview">
         <summary>Cechy pochodzenia · {races.find((r) => r.id === p.raceId)?.name}</summary>
         {ancestryTraits(p).map((t) => (
@@ -128,7 +209,10 @@ export function DevelopmentChoices({
         Prowadź przez zaklęcia, ASI i expertise
       </label>
       {!p.choices.guided?.length && (
-        <p>Tryb własnych zasad: wybory i limity rozliczacie z DM-em na karcie.</p>
+        <p>
+          Zaklęcia i pozostałe biegłości rozliczacie ręcznie. ASI, featy i blokady podklas nadal
+          obowiązują.
+        </p>
       )}
       {p.classes.some((cl) => cl.classId === 'warlock' && cl.subclassId === 'genie') && (
         <label>
@@ -152,121 +236,113 @@ export function DevelopmentChoices({
           </select>
         </label>
       )}
+      {p.feats.includes('crusher') && (
+        <fieldset
+          className="builder-choices feat-choice"
+          disabled={!!previous?.choices['feat:crusher']?.length}
+        >
+          <legend>Crusher · atrybut</legend>
+          <label>
+            Premia Crusher
+            <select
+              aria-label="Atrybut Crusher"
+              value={p.choices['feat:crusher']?.[0] ?? ''}
+              onChange={(e) => set('feat:crusher', [e.target.value])}
+            >
+              <option value="">Wybierz…</option>
+              <option value="str">Siła +1</option>
+              <option value="con">Kondycja +1</option>
+            </select>
+          </label>
+        </fieldset>
+      )}
+      {p.feats.includes('resilient') && (
+        <fieldset
+          className="builder-choices feat-choice"
+          disabled={!!previous?.choices['feat:resilient']?.length}
+        >
+          <legend>Resilient · atrybut i rzut obronny</legend>
+          <label>
+            Atrybut Resilient
+            <select
+              aria-label="Atrybut Resilient"
+              value={p.choices['feat:resilient']?.[0] ?? ''}
+              onChange={(e) => set('feat:resilient', [e.target.value])}
+            >
+              <option value="">Wybierz…</option>
+              {abilities.map((a) => (
+                <option key={a} value={a}>
+                  {abilityNames[a]} +1 · biegłość save
+                </option>
+              ))}
+            </select>
+          </label>
+          <p>+1 do wybranego atrybutu (maks. 20) oraz biegłość w odpowiadającym rzucie obronnym.</p>
+        </fieldset>
+      )}
+      {p.feats.includes('durable') && (
+        <div className="callout feat-choice">
+          Durable: CON +1 (maks. 20). Każda wydana kość życia leczy co najmniej dwa razy modyfikator
+          CON, minimum 2 HP.
+        </div>
+      )}
+      {p.feats.includes('skilled') && (
+        <fieldset className="feat-choice" disabled={!!previous?.choices['feat:skilled']?.length}>
+          {list(
+            'feat:skilled',
+            [
+              ...Object.entries(skills)
+                .filter(
+                  ([id]) =>
+                    ![
+                      ...(p.choices.skills ?? []),
+                      ...(p.choices.backgroundSkills ?? []),
+                      ...ancestrySkills(p),
+                    ].includes(id),
+                )
+                .map(([id, s]) => ({ id: `skill:${id}`, name: `Umiejętność · ${s[0]}` })),
+              ...skilledToolChoices.map((id) => ({
+                id: `tool:${id}`,
+                name: `Narzędzia · ${id}`,
+              })),
+            ],
+            'Skilled · nowe biegłości',
+            3,
+          )}
+        </fieldset>
+      )}
+      {p.feats.includes('linguist') && (
+        <fieldset className="feat-choice" disabled={!!previous?.choices['feat:linguist']?.length}>
+          {list(
+            'feat:linguist',
+            languageChoices
+              .filter(
+                (id) =>
+                  ![
+                    ...(races.find((r) => r.id === p.raceId)?.languages ?? []),
+                    ...(p.choices.languages ?? []),
+                  ].includes(id),
+              )
+              .map((id) => ({ id, name: id })),
+            'Linguist · dodatkowe języki',
+            3,
+          )}
+          <p>INT +1 (maks. 20). Szyfry pozostają decyzją fabularną DM-a.</p>
+        </fieldset>
+      )}
+      {previous?.feats.some(
+        (id) =>
+          ['resilient', 'durable', 'linguist'].includes(id) &&
+          !previous.choices.appliedFeatStats?.includes(id),
+      ) && (
+        <p className="field-note">
+          Starsza karta: zachowujemy zapisane atrybuty. Jeśli bonus +1 z featu nie był wcześniej
+          doliczony, skoryguj go w edytorze karty.
+        </p>
+      )}
+
       {!!p.choices.guided?.length && (
         <>
-          {p.feats.includes('crusher') && (
-            <fieldset
-              className="builder-choices feat-choice"
-              disabled={!!previous?.choices['feat:crusher']?.length}
-            >
-              <legend>Crusher · atrybut</legend>
-              <label>
-                Premia Crusher
-                <select
-                  aria-label="Atrybut Crusher"
-                  value={p.choices['feat:crusher']?.[0] ?? ''}
-                  onChange={(e) => set('feat:crusher', [e.target.value])}
-                >
-                  <option value="">Wybierz…</option>
-                  <option value="str">Siła +1</option>
-                  <option value="con">Kondycja +1</option>
-                </select>
-              </label>
-            </fieldset>
-          )}
-          {p.feats.includes('resilient') && (
-            <fieldset
-              className="builder-choices feat-choice"
-              disabled={!!previous?.choices['feat:resilient']?.length}
-            >
-              <legend>Resilient · atrybut i rzut obronny</legend>
-              <label>
-                Atrybut Resilient
-                <select
-                  aria-label="Atrybut Resilient"
-                  value={p.choices['feat:resilient']?.[0] ?? ''}
-                  onChange={(e) => set('feat:resilient', [e.target.value])}
-                >
-                  <option value="">Wybierz…</option>
-                  {abilities.map((a) => (
-                    <option key={a} value={a}>
-                      {abilityNames[a]} +1 · biegłość save
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p>
-                +1 do wybranego atrybutu (maks. 20) oraz biegłość w odpowiadającym rzucie obronnym.
-              </p>
-            </fieldset>
-          )}
-          {p.feats.includes('durable') && (
-            <div className="callout feat-choice">
-              Durable: CON +1 (maks. 20). Każda wydana kość życia leczy co najmniej dwa razy
-              modyfikator CON, minimum 2 HP.
-            </div>
-          )}
-          {p.feats.includes('skilled') && (
-            <fieldset
-              className="feat-choice"
-              disabled={!!previous?.choices['feat:skilled']?.length}
-            >
-              {list(
-                'feat:skilled',
-                [
-                  ...Object.entries(skills)
-                    .filter(
-                      ([id]) =>
-                        ![
-                          ...(p.choices.skills ?? []),
-                          ...(p.choices.backgroundSkills ?? []),
-                          ...ancestrySkills(p),
-                        ].includes(id),
-                    )
-                    .map(([id, s]) => ({ id: `skill:${id}`, name: `Umiejętność · ${s[0]}` })),
-                  ...skilledToolChoices.map((id) => ({
-                    id: `tool:${id}`,
-                    name: `Narzędzia · ${id}`,
-                  })),
-                ],
-                'Skilled · nowe biegłości',
-                3,
-              )}
-            </fieldset>
-          )}
-          {p.feats.includes('linguist') && (
-            <fieldset
-              className="feat-choice"
-              disabled={!!previous?.choices['feat:linguist']?.length}
-            >
-              {list(
-                'feat:linguist',
-                languageChoices
-                  .filter(
-                    (id) =>
-                      ![
-                        ...(races.find((r) => r.id === p.raceId)?.languages ?? []),
-                        ...(p.choices.languages ?? []),
-                      ].includes(id),
-                  )
-                  .map((id) => ({ id, name: id })),
-                'Linguist · dodatkowe języki',
-                3,
-              )}
-              <p>INT +1 (maks. 20). Szyfry pozostają decyzją fabularną DM-a.</p>
-            </fieldset>
-          )}
-          {previous?.feats.some(
-            (id) =>
-              ['resilient', 'durable', 'linguist'].includes(id) &&
-              !previous.choices.appliedFeatStats?.includes(id),
-          ) && (
-            <p className="field-note">
-              Starsza karta: zachowujemy zapisane atrybuty. Jeśli bonus +1 z featu nie był wcześniej
-              doliczony, skoryguj go w edytorze karty.
-            </p>
-          )}
-
           {p.raceId === 'elf' && p.subraceId === 'high' && (
             <label>
               Cantrip High Elfa · INT
@@ -393,81 +469,6 @@ export function DevelopmentChoices({
                     prepared
                   />
                 )}
-                {asiLevels(cl.classId)
-                  .filter((n) => n <= cl.level)
-                  .map((level) => {
-                    const key = `asi:${cl.classId}:${level}`,
-                      v = p.choices[key] ?? [],
-                      locked =
-                        !!previous?.choices.guided?.length && !!previous.choices[key]?.length;
-                    return (
-                      <fieldset className="development-asi" key={key} disabled={locked}>
-                        <legend>
-                          {cl.classId} {level} · ASI / feat {locked ? '· zapisany wybór' : ''}
-                        </legend>
-                        <select
-                          aria-label={`Rodzaj ASI ${cl.classId} ${level}`}
-                          value={v[0] === 'feat' ? 'feat' : v.length ? 'asi' : ''}
-                          onChange={(e) =>
-                            set(
-                              key,
-                              e.target.value === 'feat'
-                                ? ['feat', '']
-                                : e.target.value === 'asi'
-                                  ? ['int', 'int']
-                                  : [],
-                            )
-                          }
-                        >
-                          <option value="">Wybierz…</option>
-                          <option value="asi">+2 albo dwa razy +1</option>
-                          {allowFeats && <option value="feat">Feat zamiast ASI</option>}
-                        </select>
-                        {v[0] === 'feat' ? (
-                          <select
-                            aria-label={`Feat ${cl.classId} ${level}`}
-                            value={v[1] ?? ''}
-                            onChange={(e) => set(key, ['feat', e.target.value])}
-                          >
-                            <option value="">Wybierz feat…</option>
-                            {feats
-                              .filter(
-                                (f) =>
-                                  !activePacks ||
-                                  activePacks.includes(f.pack) ||
-                                  p.feats.includes(f.id),
-                              )
-                              .map((f) => (
-                                <option key={f.id} value={f.id}>
-                                  {f.name}
-                                </option>
-                              ))}
-                          </select>
-                        ) : (
-                          v.length > 0 &&
-                          [0, 1].map((i) => (
-                            <select
-                              key={i}
-                              aria-label={`ASI ${cl.classId} ${level} ${i + 1}`}
-                              value={v[i]}
-                              onChange={(e) =>
-                                set(
-                                  key,
-                                  v.map((a, n) => (n === i ? e.target.value : a)),
-                                )
-                              }
-                            >
-                              {abilities.map((a) => (
-                                <option key={a} value={a}>
-                                  {abilityNames[a]} +1
-                                </option>
-                              ))}
-                            </select>
-                          ))
-                        )}
-                      </fieldset>
-                    );
-                  })}
               </details>
             );
           })}
@@ -517,13 +518,15 @@ export function DevelopmentChoices({
               )}
             </div>
           ))}
-          <ul className="error-text" aria-label="Brakujące wybory">
-            {developmentErrors(p, projected).map((e, i) => (
-              <li key={i}>{e}</li>
-            ))}
-          </ul>
         </>
       )}
+      <ul className="error-text" aria-label="Brakujące wybory">
+        {[
+          ...new Set([...developmentErrors(p, projected), ...growthErrors(p, scores, previous)]),
+        ].map((e, i) => (
+          <li key={i}>{e}</li>
+        ))}
+      </ul>
     </section>
   );
 }

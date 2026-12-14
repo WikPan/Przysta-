@@ -1,3 +1,4 @@
+import { applySpellSniper } from '../shared/feat-spells';
 import { itemSpell, storedItemSpell, itemChargeCost } from '../shared/magic-items';
 import {
   genieKind,
@@ -78,6 +79,7 @@ export function CastComposer({
   );
   const [maneuver, setManeuver] = useState(intent.maneuver ?? 'none');
   const [deliveryId, setDeliveryId] = useState('');
+  const [thornPull, setThornPull] = useState(false);
   const [protectedIds, setProtectedIds] = useState<string[]>([]);
   const origin = deliveryId ? s.scene.tokens.find((t) => t.id === deliveryId) : originalOrigin;
   const [slot, setSlot] = useState(
@@ -121,6 +123,7 @@ export function CastComposer({
       if (c.progression?.choices.invocations?.includes('Agonizing Blast'))
         result.dice.bonus += Math.floor((c.abilities.cha - 10) / 2);
     }
+    applySpellSniper(c, result);
     if (meta === 'twinned' && canTwin(c, original, slot)) result.targeting.baseTargets = 2;
     if (meta === 'quickened') result.cost = 'bonus';
     if (meta === 'distant')
@@ -149,9 +152,10 @@ export function CastComposer({
     [ammoId, setAmmoId] = useState(
       c.inventory.find((i) => i.ammo?.kind === weapon?.ammunition && i.quantity > 0)?.id ?? '',
     );
-  const tokens = s.scene.tokens.filter(
-    (token) => !s.combat.active || s.combat.actors.some((a) => a.id === token.id),
-  );
+  const opportunity = s.combat.opportunities?.find((o) => o.id === intent.opportunityId);
+  const tokens = s.scene.tokens
+    .map((t) => (opportunity?.targetId === t.id ? { ...t, ...opportunity.from } : t))
+    .filter((token) => !s.combat.active || s.combat.actors.some((a) => a.id === token.id));
   const makeArea = (p: { x: number; y: number } | null, degrees = angle): Area | null => {
     if (!t || t.kind !== 'area' || !origin) return null;
     const center = t.origin === 'caster' ? origin : p;
@@ -296,6 +300,8 @@ export function CastComposer({
         genieWrath,
         crusherDirection,
         improvisedItemId: intent.improvisedItemId,
+        thornPull,
+        polearmBonus: intent.polearmBonus ?? false,
         maneuver,
         smiteSlot,
         undeadRenew,
@@ -342,6 +348,12 @@ export function CastComposer({
           <X size={15} />
         </button>
       </header>
+      {intent.polearmBonus && (
+        <p className="field-note">
+          Polearm Master · bonus akcja · 1d4 obrażeń obuchowych + modyfikator cechy i premie tej
+          broni.
+        </p>
+      )}
       {spell && /^touch|^dotyk/i.test(spell.range) && (
         <label>
           Dostarczenie dotyku
@@ -361,6 +373,16 @@ export function CastComposer({
                 </option>
               ))}
           </select>
+        </label>
+      )}
+      {spell?.id === 'thorn-whip' && (
+        <label>
+          <input
+            type="checkbox"
+            checked={thornPull}
+            onChange={(e) => setThornPull(e.target.checked)}
+          />
+          Przyciągnij trafiony cel do 10 stóp (maks. Large)
         </label>
       )}
       {spell?.id === 'eldritch-blast' &&

@@ -20,6 +20,7 @@ export function ReactionPanel({
       const actor = s.combat.actors.find((a) => a.id === c.id),
         origin = s.scene.tokens.find((t) => t.id === c.id);
       if (
+        s.combat.effects.some((e) => e.actorId === c.id && e.condition === 'shocked') ||
         !origin ||
         c.hp.current === 0 ||
         (s.combat.active && (!actor || !actor.reaction)) ||

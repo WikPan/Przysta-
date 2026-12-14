@@ -1,19 +1,30 @@
 import type { Character, Ability } from './characters.js';
 import type { Progression } from './progression-schema.js';
 
-export const developedFeats = ['resilient', 'durable', 'skilled', 'linguist', 'crusher'] as const;
+export const featScoreOptions: Record<string, Ability[]> = {
+  actor: ['cha'],
+  athlete: ['str', 'dex'],
+  durable: ['con'],
+  'heavily-armored': ['str'],
+  'heavy-armor-master': ['str'],
+  'keen-mind': ['int'],
+  'lightly-armored': ['str', 'dex'],
+  linguist: ['int'],
+  'moderately-armored': ['str', 'dex'],
+  observant: ['int', 'wis'],
+  resilient: ['str', 'dex', 'con', 'int', 'wis', 'cha'],
+  'tavern-brawler': ['str', 'con'],
+  'weapon-master': ['str', 'dex'],
+  crusher: ['str', 'con'],
+};
+export const developedFeats = [...Object.keys(featScoreOptions), 'skilled'];
 export const featAbilities = ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const;
 export function featAbility(p: Progression, id: string): Ability | undefined {
-  if (id === 'durable') return 'con';
-  if (id === 'linguist') return 'int';
-  if (id === 'crusher') {
-    const a = p.choices['feat:crusher']?.[0];
-    return a === 'str' || a === 'con' ? a : undefined;
-  }
-  const selected = p.choices['feat:resilient']?.[0];
-  return id === 'resilient' && featAbilities.includes(selected as Ability)
-    ? (selected as Ability)
-    : undefined;
+  const options = featScoreOptions[id];
+  if (!options) return;
+  if (options.length === 1) return options[0];
+  const value = p.choices[`feat:${id}`]?.[0] as Ability | undefined;
+  return value && options.includes(value) ? value : undefined;
 }
 export function projectFeatScores(
   p: Progression,
@@ -85,6 +96,14 @@ export function applyFeatDevelopment(c: Character, old?: Progression | null) {
       ...p.feats.filter((id) => developedFeats.includes(id as never)),
     ]),
   ];
+  const armor: Record<string, string[]> = {
+    'lightly-armored': ['Lekki'],
+    'moderately-armored': ['Średni', 'Tarcze'],
+    'heavily-armored': ['Ciężki'],
+  };
+  for (const id of p.feats)
+    for (const proficiency of armor[id] ?? [])
+      c.proficiencies.armor = [...new Set([...c.proficiencies.armor, proficiency])];
   if (p.feats.includes('resilient')) {
     const ability = featAbility(p, 'resilient');
     if (ability) c.saveProficiencies = [...new Set([...c.saveProficiencies, ability])];

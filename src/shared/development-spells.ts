@@ -10,6 +10,24 @@ export function installDevelopmentSpells(
   old?: Progression | null,
 ) {
   const p = c.progression!;
+  const [sniperClass, sniperId] = p.choices['feat:spell-sniper'] ?? [];
+  c.spells = c.spells.filter((s) => !s.id.endsWith(':spell-sniper'));
+  if (p.feats.includes('spell-sniper') && sniperId) {
+    const ref = catalog.find((s) => s.id === sniperId);
+    if (ref) {
+      const spell = referenceSpell(ref);
+      spell.id = `${sniperId}:spell-sniper`;
+      spell.canonicalId = sniperId;
+      spell.castingAbility = ['wizard'].includes(sniperClass)
+        ? 'int'
+        : ['druid', 'cleric'].includes(sniperClass)
+          ? 'wis'
+          : 'cha';
+      spell.prepared = true;
+      c.spells.push(spell);
+    }
+  }
+
   if (!p.choices.guided?.length) {
     installInvocationSpells(c, catalog);
     installAncestrySpells(c, catalog);

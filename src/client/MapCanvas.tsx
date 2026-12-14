@@ -868,6 +868,8 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           guided: '✦',
           crusherExposed: '✺',
           slowed: '⏳',
+          healingBlocked: '✚×',
+          shocked: 'ϟ×',
         };
         visual.status.text = snapshot.combat.effects
           .filter((e) => e.actorId === id)

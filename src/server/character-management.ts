@@ -1,3 +1,4 @@
+import { growthErrors } from '../shared/growth.js';
 import { xpThresholds } from '../shared/experience.js';
 import { hitDieHealing } from '../shared/feat-development.js';
 import { wildShape, advanceShapeTime } from './wild-shape.js';
@@ -406,9 +407,13 @@ export function manageCharacter(
         throw new RuleError('Awans zwiększa łączny poziom dokładnie o 1.');
       for (const cl of old.classes) {
         const next = p.classes.find((n) => n.classId === cl.classId);
+        if (cl.subclassId && next?.subclassId !== cl.subclassId)
+          throw new RuleError('Podklasa jest już wybrana. Zwykły awans jej nie zmienia.');
         if (!next || next.level < cl.level || next.level > cl.level + 1)
           throw new RuleError('Nie można usuwać ani obniżać wcześniejszych klas.');
       }
+      const growth = growthErrors(p, c.abilities, old);
+      if (growth.length) throw new RuleError(growth[0]);
       p.hpHistory = structuredClone(old.hpHistory);
       const gained = p.classes.find(
         (cl) => cl.level > (old.classes.find((o) => o.classId === cl.classId)?.level ?? 0),

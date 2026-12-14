@@ -1,3 +1,5 @@
+import { applySpellSniper } from '../shared/feat-spells.js';
+import { polearmBonusEligible } from '../shared/polearm.js';
 import { itemSpell, storedItemSpell, itemChargeCost } from '../shared/magic-items.js';
 import { ancestryCasting } from '../shared/ancestry.js';
 import { sneakEligibility } from '../shared/combat-awareness.js';
@@ -91,6 +93,8 @@ export const sheetActionSchema = base
     repelBeams: z.array(z.number().int().min(0).max(3)).max(4).default([]),
     opportunityId: z.string().max(80).default(''),
     protectedIds: z.array(z.string().max(80)).max(5).default([]),
+    thornPull: z.boolean().default(false),
+    polearmBonus: z.boolean().default(false),
     maneuver: z.enum(['none', ...attackManeuvers]).default('none'),
     powerAttack: z.boolean().default(false),
     savageAttacker: z.boolean().default(true),
@@ -322,6 +326,16 @@ export function performAction(
           input.mode,
           !!action.melee,
           !!action.rangeDisadvantage,
+          action.sourceId === 'shocking-grasp' &&
+            !!state.characters
+              .find((target) => target.id === action.targets?.[0]?.id)
+              ?.inventory.some(
+                (i) =>
+                  i.equipped &&
+                  i.location === 'equipment' &&
+                  i.quantity > 0 &&
+                  i.tags?.includes('metal-armor'),
+              ),
         )
       : { mode: input.mode, critical: false };
     const mode = conditions.mode;
@@ -345,7 +359,9 @@ export function performAction(
         (cl) => cl.classId === 'fighter' && cl.subclassId === 'champion',
       );
       action.criticalThreshold =
-        action.sourceType === 'weapon' && champion && champion.level >= 3
+        (action.sourceType === 'weapon' || action.effectTags?.includes('melee-spell-attack')) &&
+        champion &&
+        champion.level >= 3
           ? champion.level >= 15
             ? 18
             : 19
@@ -412,7 +428,7 @@ export function performAction(
       : undefined;
     if (input.improvisedItemId && !improvised)
       throw new RuleError('Wybierz posiadany przedmiot oznaczony jako improvised.');
-    const w: Weapon | undefined = improvised
+    let w: Weapon | undefined = improvised
       ? {
           id: `improvised:${improvised.id}`,
           name: `Rzut: ${improvised.name}`,
@@ -427,6 +443,15 @@ export function performAction(
       : c.weapons.find((w) => w.id === input.key);
     if (!w?.equipped) throw new RuleError('Najpierw wyposaż tę broń.');
     if (c.familiar) throw new RuleError('Zwykły familiar nie może atakować.');
+    if (input.polearmBonus && input.opportunityId)
+      throw new RuleError('Atak bonusowy nie jest reakcją.');
+    if (input.polearmBonus) {
+      if (!polearmBonusEligible(c, state.combat, w))
+        throw new RuleError(
+          'Polearm Master wymaga wcześniejszej akcji Attack wyłącznie odpowiednimi broniami i wolnej bonus akcji.',
+        );
+      w = { ...w, damage: { ...w.damage, count: 1, sides: '4', type: 'bludgeoning' } };
+    }
     const isRanged = !!w.ammunition || !!w.ranged,
       canPower = isRanged
         ? c.progression?.feats.includes('sharpshooter')
@@ -480,10 +505,14 @@ export function performAction(
       consumeAction(
         state,
         c,
-        opportunity ? 'reaction' : 'weapon',
+        opportunity ? 'reaction' : input.polearmBonus ? 'bonus' : 'weapon',
         undefined,
         c.progression ? weaponAttackBudget(c, w.pactWeapon) : undefined,
       );
+      if (!opportunity && !input.polearmBonus) {
+        const actor = state.combat.actors.find((a) => a.id === c.id)!;
+        if (actor) actor.attackWeapons = [...new Set([...(actor.attackWeapons ?? []), w.id])];
+      }
       if (opportunity)
         state.combat.opportunities = state.combat.opportunities?.filter((o) => o.actorId !== c.id);
       for (const e of state.chat) if (e.action) e.action.reactionOpen = false;
@@ -619,6 +648,7 @@ export function performAction(
       if (c.progression?.choices.invocations?.includes('Eldritch Spear'))
         spell.targeting.rangeFeet = 300;
     }
+    applySpellSniper(c, spell);
     if (spell.separateAttacks && input.targetIds.length === 1) {
       const n = targetCount(spell.targeting, spell.level, input.slotLevel, c.level);
       input.targetIds = Array(n).fill(input.targetIds[0]);
@@ -923,6 +953,7 @@ export function performAction(
       sourceId: spell.id,
       sourceType: 'spell',
       magical: true,
+      melee: spell.effectTags.includes('melee-spell-attack'),
       label,
       parts: [part],
       critical: false,
@@ -931,6 +962,11 @@ export function performAction(
       castId: input.requestId,
       slotLevel: input.slotLevel,
       reactionOpen: true,
+      ignoreCover:
+        spell.kind === 'attack' &&
+        !spell.effectTags.includes('melee-spell-attack') &&
+        !/^(touch|dotyk)/i.test(spell.range) &&
+        !!c.progression?.feats.includes('spell-sniper'),
       effectTags: spell.effectTags,
       ...(planned
         ? {
@@ -1117,7 +1153,27 @@ export function performAction(
             ...action,
             genieWrath: input.genieWrath,
             crusherDirection: input.crusherDirection,
-            pushFeet: spell.id === 'eldritch-blast' && input.repelBeams.includes(index) ? 10 : 0,
+            pushFeet:
+              spell.id === 'thorn-whip' &&
+              input.thornPull &&
+              targetId &&
+              ['tiny', 'small', 'medium', 'large'].includes(
+                state.characters.find((c) => c.id === targetId)?.size ?? 'medium',
+              )
+                ? -Math.min(
+                    10,
+                    Math.max(
+                      0,
+                      feetDistance(
+                        state.scene.tokens.find((t) => t.id === c.id)!,
+                        state.scene.tokens.find((t) => t.id === targetId)!,
+                        state.scene.grid.size,
+                      ) - 5,
+                    ),
+                  )
+                : spell.id === 'eldritch-blast' && input.repelBeams.includes(index)
+                  ? 10
+                  : 0,
             parts: [
               ...action.parts,
               ...(targetId &&

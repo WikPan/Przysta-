@@ -367,6 +367,10 @@ export function receiveDamage(
   state.combat.revision++;
 }
 export function receiveHealing(state: Campaign, c: Character, amount: number) {
+  if (hasEffect(state.combat, c.id, 'healingBlocked')) {
+    combatLog(state, `${c.name}: Chill Touch blokuje odzyskanie HP.`, [c.id]);
+    return;
+  }
   if (c.lifeState === 'dead')
     throw new RuleError('Zmarłą postać trzeba najpierw wskrzesić decyzją DM-a.');
   if (c.wildShape) {
@@ -392,6 +396,8 @@ export function consumeAction(
   spell?: Spell,
   attackCount?: number,
 ) {
+  if (cost === 'reaction' && hasEffect(state.combat, c.id, 'shocked'))
+    throw new RuleError('Shocking Grasp blokuje reakcje do początku następnej tury rzucającego.');
   if (c.familiar?.dismissed) throw new RuleError('Schowany familiar nie może wykonywać akcji.');
   if (!state.combat.active) return;
   if (state.combat.phase === 'initiative')

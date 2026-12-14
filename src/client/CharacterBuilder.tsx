@@ -1,3 +1,5 @@
+import { growthErrors } from '../shared/growth';
+import { RacialFeatChoice } from './RacialFeatChoice';
 import { BuilderPreview } from './BuilderPreview';
 import { ancestrySkills } from '../shared/ancestry';
 import { DevelopmentChoices } from './DevelopmentChoices';
@@ -12,7 +14,6 @@ import { abilities, abilityNames, skills, modifier, type Character } from '../sh
 import {
   classes,
   races,
-  feats,
   maneuvers,
   metamagics,
   invocations,
@@ -142,6 +143,7 @@ export function CharacterBuilder({
   const errors = [
     ...validateProgression(plan, settings),
     ...developmentErrors(plan, projectedDevelopmentScores(plan, finalScores, initial?.progression)),
+    ...growthErrors(plan, finalScores, initial ? (initial.progression ?? p) : undefined),
   ];
   if (!name.trim()) errors.push('Podaj imię postaci.');
   if (total > 20) errors.push('Maksymalny łączny poziom to 20.');
@@ -396,6 +398,12 @@ export function CharacterBuilder({
                           <select
                             aria-label={`Podklasa ${i + 1}`}
                             value={cl.subclassId}
+                            disabled={
+                              mode === 'advance' &&
+                              !!initial?.progression?.classes.find(
+                                (previous) => previous.classId === cl.classId,
+                              )?.subclassId
+                            }
                             onChange={(e) =>
                               setSubclasses({ ...subclasses, [cl.classId]: e.target.value })
                             }
@@ -720,63 +728,14 @@ export function CharacterBuilder({
                     </ul>
                   </section>
                 )}
-                {settings.allowFeats &&
-                  (!p.choices.guided?.length ||
-                    (race.id === 'human' && p.subraceId === 'variant')) && (
-                    <fieldset className="builder-feats">
-                      <legend>
-                        Featy · {p.feats.length}/{p.choices.guided?.length ? 1 : featLimit} miejsc
-                        (pozostałe przypisz w ASI)
-                      </legend>
-                      <p>
-                        Każdy feat pokazuje zakres automatyzacji. Resilient, Durable, Skilled i
-                        Linguist mają własne wybory w sekcji rozwoju. Szczegóły zobaczysz po
-                        najechaniu na nazwę.
-                      </p>
-                      {feats
-                        .filter(
-                          (feat) =>
-                            settings.packs.includes(feat.pack as never) ||
-                            p.feats.includes(feat.id),
-                        )
-                        .map((feat) => (
-                          <label
-                            key={feat.id}
-                            title={`${feat.summary} ${feat.automationNote} · ${feat.tags.join(', ')}`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={p.feats.includes(feat.id)}
-                              aria-label={feat.name}
-                              disabled={
-                                (!!initial?.progression?.feats.includes(feat.id) &&
-                                  ['resilient', 'durable', 'skilled', 'linguist'].includes(
-                                    feat.id,
-                                  )) ||
-                                (!p.feats.includes(feat.id) &&
-                                  p.feats.length >= (p.choices.guided?.length ? 1 : featLimit))
-                              }
-                              onChange={(e) =>
-                                setP({
-                                  ...p,
-                                  feats: e.target.checked
-                                    ? [...p.feats, feat.id]
-                                    : p.feats.filter((id) => id !== feat.id),
-                                })
-                              }
-                            />
-                            {feat.name}
-                            <small>
-                              {feat.automation === 'automatic'
-                                ? 'auto'
-                                : feat.automation === 'partial'
-                                  ? 'część'
-                                  : 'ręcznie'}
-                            </small>
-                          </label>
-                        ))}
-                    </fieldset>
-                  )}
+                {settings.allowFeats && race.id === 'human' && p.subraceId === 'variant' && (
+                  <RacialFeatChoice
+                    plan={plan}
+                    previous={initial?.progression}
+                    packs={settings.packs}
+                    change={(next) => setP({ ...next, classes: p.classes })}
+                  />
+                )}
               </>
             )}
             {step === 2 && (

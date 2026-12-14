@@ -1,3 +1,4 @@
+import { polearmBonusEligible } from '../shared/polearm';
 import { ExperienceProgress } from './ExperiencePanel';
 import { storedItemSpell } from '../shared/magic-items';
 import { DamageBadge } from './DamageBadge';
@@ -166,7 +167,7 @@ export function CharacterWorkspace({
     if (result.ok) notify('Karta zapisana.');
     return result.ok;
   };
-  const action = (kind: string, key = '', slotLevel = 0, ritual = false) => {
+  const action = (kind: string, key = '', slotLevel = 0, ritual = false, polearmBonus = false) => {
     if (!c) return;
     if (kind === 'weapon' || kind === 'spell') {
       const usePact =
@@ -196,6 +197,7 @@ export function CharacterWorkspace({
         ritual,
         mode,
         metamagic: kind === 'spell' && !ritual ? bookMeta : 'none',
+        polearmBonus,
         maneuver: kind === 'weapon' ? bookManeuver : 'none',
         repelAll: kind === 'spell' && key === 'eldritch-blast' && repelling,
       });
@@ -294,6 +296,15 @@ export function CharacterWorkspace({
       >
         <Crosshair size={15} /> Atakuj: {w.name}
       </button>
+      {c && session.snapshot && polearmBonusEligible(c, session.snapshot.combat, w) && (
+        <button
+          className="button secondary wide"
+          disabled={disabled}
+          onClick={() => action('weapon', w.id, 0, false, true)}
+        >
+          Polearm Master · bonusowy atak d4
+        </button>
+      )}
       {tab === 'inventory' && (
         <div className="card-management">
           <label className="sheet-check">

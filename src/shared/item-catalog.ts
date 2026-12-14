@@ -100,6 +100,7 @@ export const itemCatalog: CatalogItem[] = [
           'SRD 5.1. Właściwości versatile, loading, thrown, heavy i warunki ataku potwierdza DM.',
       }),
       weapon: weaponSchema.parse({
+        baseType: id,
         id,
         name,
         ability,
@@ -139,7 +140,20 @@ export const itemCatalog: CatalogItem[] = [
       ['plate', 'Płytowy pancerz', 18, false, null, 'heavy', 65, 1500],
     ] as const
   ).map(([id, name, base, addDex, dexCap, category, weight, price]) => ({
-    ...item(id, name, 'armor', weight, price),
+    ...item(id, name, 'armor', weight, price, {
+      tags: [
+        'chain-shirt',
+        'scale-mail',
+        'breastplate',
+        'half-plate',
+        'ring-mail',
+        'chain-mail',
+        'splint',
+        'plate',
+      ].includes(id)
+        ? ['metal-armor']
+        : [],
+    }),
     armor: { base, addDex, dexCap, category },
   })),
   item('shield', 'Tarcza', 'armor', 6, 10, {
@@ -228,7 +242,14 @@ for (const entry of mundaneTemplates) {
         unitValueGP: 0,
         slot: armor ? 'body' : 'main-hand',
         armorProfile: armor,
-        tags: ['magic', 'srd-2014', entry.weapon ? 'weapon' : 'armor'],
+        tags: [
+          ...new Set([
+            ...(entry.item.tags ?? []),
+            'magic',
+            'srd-2014',
+            entry.weapon ? 'weapon' : 'armor',
+          ]),
+        ],
         description: `Magiczne wzmocnienie +${bonus}. Cena i dostępność: decyzja DM-a. ${entry.item.description}`,
       }),
       ...(armor ? { armor } : {}),

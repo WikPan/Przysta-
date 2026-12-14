@@ -101,6 +101,7 @@ export function beginTurn(state: Campaign, id: string, d20 = () => randomInt(1, 
     reaction: true,
     attacks: c.attacksPerAction,
     attackAction: false,
+    attackWeapons: [],
     moved: 0,
     walked: 0,
     bonusSpell: false,
@@ -134,6 +135,7 @@ export function beginTurn(state: Campaign, id: string, d20 = () => randomInt(1, 
     (e) =>
       !(
         !e.tags.includes('guiding-bolt') &&
+        e.condition !== 'healingBlocked' &&
         e.expiresRound !== null &&
         state.combat.round >= e.expiresRound &&
         (e.sourceId ?? e.actorId) === id
@@ -340,7 +342,7 @@ export function combatCommand(
     combat.effects = combat.effects.filter(
       (e) =>
         !(
-          e.tags.includes('guiding-bolt') &&
+          (e.tags.includes('guiding-bolt') || e.condition === 'healingBlocked') &&
           e.sourceId === c.id &&
           e.expiresRound !== null &&
           combat.round >= e.expiresRound
@@ -709,7 +711,7 @@ export function combatCommand(
               Object.assign(to, p, { revision: to.revision + 1 });
               combatLog(
                 state,
-                `${c.name}: Repelling Blast · odepchnięcie do ${action.pushFeet} stóp.`,
+                `${c.name}: ${action.pushFeet < 0 ? 'Thorn Whip · przyciągnięcie' : 'Repelling Blast · odepchnięcie'} do ${Math.abs(action.pushFeet)} stóp.`,
                 [c.id, action.characterId],
               );
             }

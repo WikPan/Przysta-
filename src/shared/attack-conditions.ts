@@ -8,6 +8,7 @@ export function attackConditions(
   requested: RollMode,
   melee = false,
   rangeDisadvantage = false,
+  effectAdvantage = false,
 ) {
   const has = (id: string | undefined, conditions: Condition[]) =>
     state.combat.effects.some((e) => e.actorId === id && conditions.includes(e.condition));
@@ -21,6 +22,7 @@ export function attackConditions(
       state.scene.tokens.find((t) => t.id === h.helperId)?.kind === a?.kind,
   );
   const advantage =
+    effectAdvantage ||
     !!help ||
     requested === 'advantage' ||
     !!(melee && target && flankingAlly(state, attacker, target)) ||
@@ -36,6 +38,10 @@ export function attackConditions(
     ]) ||
     (!!close && has(target, ['prone']));
   const disadvantage =
+    (state.characters.find((c) => c.id === attacker)?.creatureType === 'undead' &&
+      state.combat.effects.some(
+        (e) => e.actorId === attacker && e.condition === 'healingBlocked' && e.sourceId === target,
+      )) ||
     rangeDisadvantage ||
     requested === 'disadvantage' ||
     has(attacker, ['blinded', 'poisoned', 'prone', 'restrained', 'frightened']) ||

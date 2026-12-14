@@ -1,3 +1,4 @@
+import './readability.css';
 import { DamageLegend } from './DamageBadge';
 import { RuleCatalogue } from './RuleCatalogue';
 import { useEffect, useState } from 'react';
@@ -15,11 +16,15 @@ export type Preferences = {
   animations: boolean;
   interfaceMotion: boolean;
   otherRolls: boolean;
+  readingSize: 'compact' | 'comfortable' | 'large';
 };
 const key = 'przystan:appearance';
 export function parsePreferences(raw: unknown): Preferences {
   const value = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   return {
+    readingSize: ['compact', 'comfortable', 'large'].includes(value.readingSize as string)
+      ? (value.readingSize as Preferences['readingSize'])
+      : 'comfortable',
     theme: appearanceThemes.some((theme) => theme.id === value.theme)
       ? (value.theme as Preferences['theme'])
       : 'graphite',
@@ -50,6 +55,9 @@ export function usePreferences() {
     document.documentElement.dataset.theme = value.theme;
   }, [value.theme]);
   useEffect(() => {
+    document.documentElement.dataset.readingSize = value.readingSize;
+  }, [value.readingSize]);
+  useEffect(() => {
     document.documentElement.dataset.motion = value.interfaceMotion ? 'on' : 'off';
   }, [value.interfaceMotion]);
   const change = (patch: Partial<Preferences>) => {
@@ -65,6 +73,18 @@ export function AppearanceSettings() {
   return (
     <section className="appearance-settings">
       <h3>Wygląd tego urządzenia</h3>
+      <label>
+        Czytelność interfejsu
+        <select
+          aria-label="Wielkość tekstu interfejsu"
+          value={value.readingSize}
+          onChange={(e) => change({ readingSize: e.target.value as Preferences['readingSize'] })}
+        >
+          <option value="compact">Kompaktowy · 12 px</option>
+          <option value="comfortable">Czytelny · 14 px</option>
+          <option value="large">Duży · 16 px</option>
+        </select>
+      </label>
       <div className="theme-choices">
         {appearanceThemes.map((theme) => (
           <button

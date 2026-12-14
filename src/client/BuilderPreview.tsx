@@ -1,9 +1,10 @@
+import { FeatRule } from './FeatRule';
 import { Inspect } from './Inspect';
 import { UserRound, Sparkles, Shield, CheckCircle2 } from 'lucide-react';
 import type { Character } from '../shared/characters';
 import { abilities, abilityNames, modifier, skills, blankCharacter } from '../shared/characters';
 import type { Progression } from '../shared/progression-schema';
-import { races, classes } from '../shared/rule-packs';
+import { races, classes, feats } from '../shared/rule-packs';
 import { generatedFeatures } from '../shared/character-build';
 import { classMilestones } from '../shared/class-milestones';
 export function BuilderPreview({
@@ -124,6 +125,21 @@ export function BuilderPreview({
           ))}
         </div>
       </section>
+      {!!plan.feats.length && (
+        <section>
+          <h4>Featy</h4>
+          <div className="preview-feature-list">
+            {plan.feats.map((id) => {
+              const feat = feats.find((f) => f.id === id);
+              return feat ? (
+                <Inspect key={id} label={feat.name} content={<FeatRule feat={feat} />}>
+                  <span>{feat.name}</span>
+                </Inspect>
+              ) : null;
+            })}
+          </div>
+        </section>
+      )}
       <section>
         <h4>Biegłości i wybory</h4>
         <p>

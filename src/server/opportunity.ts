@@ -1,3 +1,4 @@
+import { polearmKind, polearmEntry } from '../shared/polearm.js';
 import { applyMovementZones } from './combat-rules.js';
 import { randomUUID } from 'node:crypto';
 import type { Campaign } from '../shared/model.js';
@@ -38,27 +39,42 @@ export function offerOpportunity(
       !t.visible ||
       !mover.visible ||
       state.combat.effects.some(
-        (e) => e.actorId === c.id && [...disabledConditions, 'blinded'].includes(e.condition),
+        (e) =>
+          e.actorId === c.id && [...disabledConditions, 'blinded', 'shocked'].includes(e.condition),
       )
     )
       return [];
-    const w = c.weapons.find(
-      (w) =>
-        w.equipped &&
-        !w.ammunition &&
-        Number(w.range.match(/\d+/)?.[0] ?? 5) <= 10 &&
-        feetDistance(t, from, state.scene.grid.size) <=
-          Number(w.range.match(/\d+/)?.[0] ?? 5) + 0.01 &&
-        feetDistance(t, to, state.scene.grid.size) > Number(w.range.match(/\d+/)?.[0] ?? 5) + 0.01,
-    );
-    return w
+    const options = c.weapons
+      .filter(
+        (w) =>
+          w.equipped && !w.ammunition && !w.ranged && Number(w.range.match(/\d+/)?.[0] ?? 5) <= 10,
+      )
+      .map((w) => {
+        const range = Number(w.range.match(/\d+/)?.[0] ?? 5);
+        if (
+          feetDistance(t, from, state.scene.grid.size) <= range + 0.01 &&
+          feetDistance(t, to, state.scene.grid.size) > range + 0.01
+        )
+          return { w, point: from };
+        if (
+          c.progression?.feats.includes('polearm-master') &&
+          ['glaive', 'halberd', 'pike', 'quarterstaff', 'spear'].includes(polearmKind(w))
+        ) {
+          const point = polearmEntry(t, from, to, (range / 5) * state.scene.grid.size);
+          if (point) return { w, point };
+        }
+        return null;
+      })
+      .filter((v): v is NonNullable<typeof v> => !!v);
+    const choice = options[0];
+    return choice
       ? [
           {
             id: randomUUID(),
             actorId: c.id,
             targetId: id,
-            weaponId: w.id,
-            from: { x: from.x, y: from.y },
+            weaponId: choice.w.id,
+            from: { x: choice.point.x, y: choice.point.y },
           },
         ]
       : [];

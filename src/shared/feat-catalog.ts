@@ -170,3 +170,24 @@ export const featAutomation: Record<string, string> = {
   Tough: 'Auto: +2 maksymalne HP na poziom postaci.',
   'War Caster': 'Auto: advantage na koncentrację. Pozostałe zastosowania rozstrzyga DM.',
 };
+
+featAutomation['Polearm Master'] =
+  'Auto: dodatkowy atak d4 za bonus akcję po właściwej akcji Attack i reakcja na wejście w zasięg właściwej broni. Wymaga wyposażonej broni; pike daje wyłącznie reakcję.';
+for (const name of [
+  'Actor',
+  'Athlete',
+  'Heavily Armored',
+  'Heavy Armor Master',
+  'Keen Mind',
+  'Lightly Armored',
+  'Moderately Armored',
+  'Observant',
+  'Tavern Brawler',
+  'Weapon Master',
+]) {
+  featAutomation[name] =
+    `Auto: premia +1 do wskazanej cechy, maks. 20.${['Heavily Armored', 'Lightly Armored', 'Moderately Armored'].includes(name) ? ' Biegłości pancerza dodają się do karty.' : ''} Pozostałe warunki i skutki: według opisu, z DM-em.`;
+}
+
+featAutomation['Spell Sniper'] =
+  'Auto: wybór dodatkowej sztuczki, właściwy atrybut, podwojenie liczbowego zasięgu czarów z atakiem i pominięcie half / three-quarters cover dla dystansowych ataków zaklęciami.';

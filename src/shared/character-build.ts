@@ -1,3 +1,4 @@
+import { featRules } from './feat-rules.js';
 import { ancestryTraits } from './ancestry.js';
 import { classMilestones } from './class-milestones.js';
 import { modifier, type Character } from './characters.js';
@@ -60,7 +61,11 @@ export function generatedFeatures(c: Character) {
     const f = feats.find((f) => f.id === id)!;
     add(`feat-${id}`, f.name, {
       source: 'custom',
-      description: `${f.summary} ${f.automationNote}`,
+      description:
+        `${featRules[f.name]?.requires ?? ''} ${(featRules[f.name]?.effects ?? [f.summary]).join(' ')} Program: ${f.automationNote}`.slice(
+          0,
+          1000,
+        ),
       tags: f.tags,
       ...(id === 'war-caster'
         ? { description: 'Advantage na test koncentracji. Pozostałe zastosowania rozstrzyga DM.' }

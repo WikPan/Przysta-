@@ -1,3 +1,5 @@
+import { FeatRule } from './FeatRule';
+import { feats } from '../shared/rule-packs';
 import { ItemSigil } from './ArcaneSigil';
 import { carryingLoad } from '../shared/equipment';
 import { RingStorage, type StoreRing } from './RingStorage';
@@ -631,7 +633,11 @@ export function CharacterTraits({
             label={f.name}
             content={
               <>
-                <p>{f.description}</p>
+                {feats.some((feat) => feat.name === f.name) ? (
+                  <FeatRule feat={feats.find((feat) => feat.name === f.name)!} />
+                ) : (
+                  <p>{f.description}</p>
+                )}
                 <p>
                   {f.immuneConditions.length
                     ? `Odporności: ${f.immuneConditions.map((k) => conditionNames[k]).join(', ')}`

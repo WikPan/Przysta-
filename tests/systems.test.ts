@@ -113,6 +113,7 @@ describe('rule packs, progression and recovery', () => {
     const plan = structuredClone(c.progression!);
     plan.classes[0].level = 4;
     plan.feats = ['mobile'];
+    plan.choices['asi:fighter:4'] = ['feat', 'mobile'];
     manage('advance', { characterId: c.id, plan });
     expect(c.speed).toBe(50);
     const next = structuredClone(c.progression!);
@@ -168,6 +169,7 @@ describe('rule packs, progression and recovery', () => {
     state.settings.hpMethod = 'manual';
     const next = structuredClone(c.progression!);
     next.classes[0].level++;
+    next.choices['asi:fighter:6'] = ['int', 'int'];
     manage('advance', { characterId: c.id, revision: c.revision, plan: next, hpValue: 9 });
     expect(c.hp.max).toBe(previous + 19);
   });

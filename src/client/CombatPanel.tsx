@@ -55,6 +55,8 @@ const conditionIcons = {
   reduced: Shield,
   flying: Shield,
   hidden: EyeOff,
+  healingBlocked: Heart,
+  shocked: Zap,
 };
 export function StatusIcon({ condition, label }: { condition: Condition; label?: string }) {
   const Icon = conditionIcons[condition];
