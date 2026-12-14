@@ -1,0 +1,102 @@
+.ring-storage {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #9381c44a;
+  border-radius: 9px;
+  padding: 12px;
+  box-sizing: border-box;
+  background: #9f80d909;
+  font-size: 12px;
+}
+.ring-storage header,
+.stored-spell,
+.party-equipment header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.stored-spell {
+  padding: 9px 0;
+  border-top: 1px solid #ffffff0d;
+  flex-wrap: wrap;
+}
+.ring-storage small,
+.stored-spell small,
+.party-equipment small {
+  display: block;
+  color: var(--muted, #a4b4c8);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.ring-storage details {
+  margin-top: 10px;
+}
+.ring-storage summary,
+.party-equipment summary {
+  cursor: pointer;
+  color: #c5b8ee;
+}
+.ring-load-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.ring-load-form label {
+  display: grid;
+  gap: 5px;
+}
+.ring-load-form select {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+.ring-load-form > small,
+.ring-load-form > p {
+  grid-column: 1/-1;
+}
+.inventory-item:has(.ring-storage) {
+  flex-wrap: wrap;
+}
+.inventory-item > .ring-storage {
+  flex-basis: 100%;
+}
+.attunement-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0;
+}
+.attunement-summary span {
+  border: 1px solid #a68acf44;
+  border-radius: 20px;
+  padding: 5px 9px;
+  color: #c8b7ee;
+  font-size: 11px;
+}
+.party-equipment {
+  padding: 12px;
+  margin: 12px 0;
+  border: 1px solid var(--stroke, #394557);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.party-equipment article {
+  border-top: 1px solid #ffffff12;
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.party-equipment ul {
+  list-style: none;
+  padding: 0;
+}
+.party-equipment li {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .ring-load-form {
+    grid-template-columns: 1fr;
+  }
+}

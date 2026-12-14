@@ -1,0 +1,100 @@
+.arcane-sigil {
+  width: 44px !important;
+  height: 44px !important;
+  flex-shrink: 0;
+  border: 0 !important;
+  background: transparent !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  transition:
+    filter 0.18s,
+    transform 0.18s;
+}
+.arcane-sigil svg {
+  width: 100%;
+  height: 100%;
+}
+.spell-card:hover .arcane-sigil,
+.inventory-item:hover .arcane-sigil,
+.library-browser button:hover .arcane-sigil {
+  filter: drop-shadow(0 0 5px currentColor);
+  transform: translateY(-1px);
+}
+.arcane-sigil[data-tag='fire'] {
+  color: #f5a46f;
+}
+.arcane-sigil[data-tag='cold'] {
+  color: #90ddfa;
+}
+.arcane-sigil[data-tag='lightning'] {
+  color: #e3c9ff;
+}
+.arcane-sigil[data-tag='acid'] {
+  color: #badb70;
+}
+.arcane-sigil[data-tag='poison'] {
+  color: #8edba3;
+}
+.arcane-sigil[data-tag='necrotic'] {
+  color: #bf9cd6;
+}
+.arcane-sigil[data-tag='radiant'] {
+  color: #f5d992;
+}
+.arcane-sigil[data-tag='force'] {
+  color: #e5a5d7;
+}
+.arcane-sigil[data-tag='psychic'] {
+  color: #d795ed;
+}
+.arcane-sigil[data-tag='thunder'] {
+  color: #b4c5f9;
+}
+.arcane-sigil[data-tag='healing'] {
+  color: #8fdbb1;
+}
+.arcane-sigil[data-tag='school-abjuration'] {
+  color: #99bddf;
+}
+.arcane-sigil[data-tag='school-conjuration'] {
+  color: #c6a5e9;
+}
+.arcane-sigil[data-tag='school-transmutation'] {
+  color: #e3bd83;
+}
+.arcane-sigil[data-tag='school-illusion'] {
+  color: #c39de8;
+}
+.arcane-sigil[data-tag='school-divination'] {
+  color: #8fd6d5;
+}
+.arcane-sigil[data-tag='school-evocation'] {
+  color: #f1bd86;
+}
+.arcane-sigil[data-tag='school-enchantment'] {
+  color: #df9fbd;
+}
+.arcane-sigil[data-tag='school-necromancy'] {
+  color: #b7c896;
+}
+.item-name-with-sigil {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.inventory-item > .arcane-sigil {
+  margin-right: 8px;
+}
+.equipment-rings .arcane-sigil {
+  width: 32px !important;
+  height: 32px !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .arcane-sigil {
+    transition: none !important;
+    transform: none !important;
+    filter: none !important;
+  }
+}

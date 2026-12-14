@@ -1,0 +1,643 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { io, type Socket } from 'socket.io-client';
+import { createApp } from '../src/server/app';
+import type { Ack, Snapshot } from '../src/shared/model';
+
+let server: Awaited<ReturnType<typeof createApp>>;
+let directory: string, address: string;
+let clients: Socket[] = [];
+beforeEach(async () => {
+  const testRoot = path.join(process.cwd(), '.test-data');
+  await mkdir(testRoot, { recursive: true });
+  directory = await mkdtemp(path.join(testRoot, 'session-'));
+  server = await createApp({ directory });
+  address = await server.app.listen({ port: 0, host: '127.0.0.1' });
+});
+afterEach(async () => {
+  clients.forEach((client) => client.disconnect());
+  clients = [];
+  await server?.close();
+  await rm(directory, { recursive: true, force: true });
+});
+function connect(credential: string, extra: object = {}) {
+  const client = io(address, {
+    auth: { credential, ...extra },
+    transports: ['websocket'],
+    autoConnect: false,
+    reconnection: false,
+  });
+  client.on('session:probe', (acknowledge: (...args: unknown[]) => void) => acknowledge(999999));
+  clients.push(client);
+  return new Promise<{ client: Socket; state: Snapshot }>((resolve, reject) => {
+    client.once('session:snapshot', (state) => resolve({ client, state }));
+    client.once('connect_error', reject);
+    client.connect();
+  });
+}
+function request<T = unknown>(client: Socket, event: string, input: object): Promise<Ack<T>> {
+  return new Promise((resolve, reject) =>
+    client
+      .timeout(3000)
+      .emit(event, input, (timeout: Error | null, response: Ack<T>) =>
+        timeout ? reject(timeout) : resolve(response),
+      ),
+  );
+}
+
+describe('real Socket.IO sessions', () => {
+  it('measures latency on the server and counts multiple connections as one participant', async () => {
+    const owner = server.engine.state.identities[1];
+    const a = await connect(owner.credential);
+    const b = await connect(owner.credential);
+    const state = await request<Snapshot>(a.client, 'session:sync', {});
+    if (!state.ok) throw Error(state.error);
+    const participants = state.data.people.filter((p) => p.id === owner.id);
+    expect(participants).toHaveLength(1);
+    expect(participants[0].online).toBe(true);
+    expect(participants[0].latencyMs).toBeGreaterThanOrEqual(0);
+    expect(participants[0].latencyMs).toBeLessThan(3000);
+    expect(JSON.stringify(participants)).not.toContain(owner.credential);
+    a.client.disconnect();
+    const next = await request<Snapshot>(b.client, 'session:sync', {});
+    expect(next.ok && next.data.people.find((p) => p.id === owner.id)?.online).toBe(true);
+  });
+
+  it('creates real players, refreshes names, revokes all connections and persists renewed invitations', async () => {
+    const { client: dm } = await connect(server.engine.state.identities[0].credential);
+    const { client: outsider } = await connect(server.engine.state.identities[1].credential);
+    const input = { kind: 'create', requestId: randomUUID(), name: '  Wiktor  ' };
+    expect((await request(outsider, 'players:command', input)).ok).toBe(false);
+    expect((await request(dm, 'players:command', input)).ok).toBe(true);
+    expect((await request(dm, 'players:command', input)).ok).toBe(true);
+    const players = server.engine.state.identities.filter((p) => p.name === 'Wiktor');
+    expect(players).toHaveLength(1);
+    const player = players[0];
+    expect(player.id).not.toBe('borin');
+    expect(
+      (await request(dm, 'players:command', { ...input, requestId: randomUUID(), name: 'wiktor' }))
+        .ok,
+    ).toBe(false);
+    const a = await connect(player.credential),
+      b = await connect(player.credential);
+    expect(a.state.invites).toBeUndefined();
+    expect(JSON.stringify(a.state)).not.toContain(player.credential);
+    expect(
+      (
+        await request(dm, 'players:command', {
+          kind: 'rename',
+          requestId: randomUUID(),
+          playerId: player.id,
+          name: 'Witek',
+        })
+      ).ok,
+    ).toBe(true);
+    const renamed = await request<Snapshot>(a.client, 'session:sync', {});
+    expect(renamed.ok && renamed.data.me.name).toBe('Witek');
+    expect(
+      (await request(a.client, 'chat:message', { requestId: randomUUID(), text: 'Nowe imię' })).ok,
+    ).toBe(true);
+    expect(server.engine.state.chat.at(-1)?.author).toBe('Witek');
+    const oldOwner = await connect(
+      server.engine.state.identities.find((p) => p.id === 'borin')!.credential,
+    );
+    expect(
+      (await request(oldOwner.client, 'token:begin', { tokenId: 'borin', dragId: randomUUID() }))
+        .ok,
+    ).toBe(true);
+    expect(
+      (
+        await request(dm, 'players:command', {
+          kind: 'assign',
+          requestId: randomUUID(),
+          characterId: 'borin',
+          ownerId: player.id,
+        })
+      ).ok,
+    ).toBe(true);
+    const assigned = await request<Snapshot>(a.client, 'session:sync', {});
+    expect(assigned.ok && assigned.data.characters.map((c) => c.id)).toEqual(['borin']);
+    expect(
+      (await request(a.client, 'token:begin', { tokenId: 'borin', dragId: randomUUID() })).ok,
+    ).toBe(true);
+    const revoked = new Promise<void>((resolve) => a.client.once('session:revoked', resolve));
+    const disconnectedA = new Promise<void>((resolve) =>
+      a.client.once('disconnect', () => resolve()),
+    );
+    const disconnectedB = new Promise<void>((resolve) =>
+      b.client.once('disconnect', () => resolve()),
+    );
+    expect(
+      (
+        await request(dm, 'players:command', {
+          kind: 'revoke',
+          requestId: randomUUID(),
+          playerId: player.id,
+        })
+      ).ok,
+    ).toBe(true);
+    await Promise.all([revoked, disconnectedA, disconnectedB]);
+    await expect(connect(player.credential)).rejects.toThrow('Zaproszenie');
+    expect(server.engine.state.characters.find((c) => c.id === 'borin')?.ownerId).toBe(player.id);
+    let sync = await request<Snapshot>(dm, 'session:sync', {});
+    expect(sync.ok && sync.data.invites?.find((p) => p.id === player.id)?.credential).toBe('');
+    expect(
+      (
+        await request(dm, 'players:command', {
+          kind: 'renew',
+          requestId: randomUUID(),
+          playerId: player.id,
+        })
+      ).ok,
+    ).toBe(true);
+    const renewed = server.engine.state.identities.find((p) => p.id === player.id)!;
+    expect(renewed.credential).not.toBe(player.credential);
+    const current = await connect(renewed.credential);
+    expect(current.state.me.name).toBe('Witek');
+    expect(current.state.characters[0].id).toBe('borin');
+    expect(
+      (await request(current.client, 'token:begin', { tokenId: 'borin', dragId: randomUUID() })).ok,
+    ).toBe(true);
+    clients.forEach((c) => c.disconnect());
+    await server.close();
+    server = await createApp({ directory });
+    address = await server.app.listen({ port: 0, host: '127.0.0.1' });
+    await expect(connect(player.credential)).rejects.toThrow('Zaproszenie');
+    const restored = await connect(renewed.credential);
+    expect(restored.state.characters[0].ownerId).toBe(player.id);
+    expect(restored.state.me.name).toBe('Witek');
+    sync = await request<Snapshot>(restored.client, 'session:sync', {});
+    expect(sync.ok && sync.data.invites).toBeUndefined();
+  });
+
+  it('keeps submitted personal cards private and broadcasts the approved update once', async () => {
+    const s = server.engine.state,
+      { client: dm } = await connect(s.identities[0].credential),
+      { client: owner } = await connect(s.identities[1].credential),
+      { client: other } = await connect(s.identities[2].credential);
+    const input = {
+      requestId: randomUUID(),
+      link: { profileId: randomUUID(), sourceId: 'private-source', sourceRevision: 7 },
+      character: { ...s.characters[0], name: 'Lokalna karta', id: 'local-card', ownerId: 'dm' },
+    };
+    expect((await request(owner, 'personal:submit', input)).ok).toBe(true);
+    const own = await request<Snapshot>(owner, 'session:sync', {}),
+      foreign = await request<Snapshot>(other, 'session:sync', {});
+    expect(own.ok && own.data.personalRequests).toHaveLength(1);
+    expect(foreign.ok && foreign.data.personalRequests).toHaveLength(0);
+    const decision = { requestId: randomUUID(), id: input.requestId, accept: true };
+    expect((await request(other, 'personal:decision', decision)).ok).toBe(false);
+    expect((await request(dm, 'personal:decision', decision)).ok).toBe(true);
+    expect((await request(dm, 'personal:decision', decision)).ok).toBe(true);
+    expect(
+      server.engine.state.characters.filter((c) => c.personalLink?.sourceId === 'private-source'),
+    ).toHaveLength(1);
+    expect(server.engine.state.characters.at(-1)!.ownerId).toBe(s.identities[1].id);
+  });
+
+  it('keeps hidden drawings and pings private and persists a stroke only once', async () => {
+    const state = server.engine.state;
+    state.scene.fog = { enabled: true, revealed: ['0,0'] };
+    const { client: dm } = await connect(state.identities[0].credential),
+      { client: player } = await connect(state.identities[1].credential);
+    const hidden = {
+      requestId: randomUUID(),
+      kind: 'draw',
+      points: [
+        { x: 500, y: 500 },
+        { x: 550, y: 550 },
+      ],
+    };
+    expect((await request(dm, 'scene:annotation', hidden)).ok).toBe(true);
+    expect((await request(dm, 'scene:annotation', hidden)).ok).toBe(true);
+    const dmState = await request<Snapshot>(dm, 'session:sync', {}),
+      playerState = await request<Snapshot>(player, 'session:sync', {});
+    expect(dmState.ok && dmState.data.scene.drawings?.length).toBe(1);
+    expect(playerState.ok && playerState.data.scene.drawings?.length).toBe(0);
+    let leaked = 0,
+      received = 0;
+    player.on('scene:ping', () => leaked++);
+    dm.on('scene:ping', () => received++);
+    expect(
+      (
+        await request(dm, 'scene:annotation', {
+          requestId: randomUUID(),
+          kind: 'ping',
+          point: { x: 500, y: 500 },
+        })
+      ).ok,
+    ).toBe(true);
+    await request(player, 'session:sync', {});
+    expect(leaked).toBe(0);
+    expect(received).toBe(1);
+    expect(
+      (
+        await request(player, 'scene:annotation', {
+          requestId: randomUUID(),
+          kind: 'ping',
+          point: { x: 500, y: 500 },
+        })
+      ).ok,
+    ).toBe(false);
+  });
+  it('isolates shop orders and makes retried purchase approval idempotent', async () => {
+    const state = server.engine.state,
+      person = state.identities[1],
+      character = state.characters.find((c) => c.ownerId === person.id)!;
+    character.money.gp = 100;
+    const { client: dm } = await connect(state.identities[0].credential),
+      { client: buyer } = await connect(person.credential),
+      { client: other } = await connect(state.identities[2].credential);
+    const id = randomUUID();
+    expect(
+      (
+        await request(dm, 'shop:command', {
+          requestId: randomUUID(),
+          kind: 'offer',
+          offer: {
+            id,
+            name: 'Potion',
+            priceGP: 10,
+            stock: 1,
+            item: {
+              id: 'pot',
+              name: 'Potion',
+              quantity: 1,
+              location: 'backpack',
+              category: 'potion',
+            },
+          },
+        })
+      ).ok,
+    ).toBe(true);
+    await request(dm, 'shop:command', { requestId: randomUUID(), kind: 'toggle', open: true });
+    const orderId = randomUUID();
+    await request(buyer, 'shop:command', {
+      requestId: orderId,
+      kind: 'buy',
+      id,
+      characterId: character.id,
+    });
+    const peer = await request<Snapshot>(other, 'session:sync', {});
+    expect(peer.ok && peer.data.shop?.orders).toEqual([]);
+    const approval = { requestId: randomUUID(), kind: 'approve', id: orderId };
+    expect((await request(dm, 'shop:command', approval)).ok).toBe(true);
+    expect((await request(dm, 'shop:command', approval)).ok).toBe(true);
+    const saved = server.engine.state.characters.find((c) => c.id === character.id)!;
+    expect(saved.money.gp).toBe(90);
+    expect(server.engine.state.shop.offers[0].stock).toBe(0);
+    expect(saved.inventory.filter((i) => i.name === 'Potion')).toHaveLength(1);
+  });
+  it('keeps other units reaction weapons and pending destinations private', async () => {
+    const state = server.engine.state;
+    state.combat.opportunities = [
+      {
+        id: 'secret-reaction',
+        actorId: 'kobold-1',
+        targetId: 'lira',
+        weaponId: 'secret-weapon',
+        from: { x: 1, y: 2 },
+      },
+    ];
+    state.combat.pendingMovement = {
+      actorId: 'kobold-1',
+      from: { x: 1, y: 2 },
+      to: { x: 999, y: 999 },
+      cost: 5,
+    };
+    state.combat.help = [{ helperId: 'kobold-2', targetId: 'lira' }];
+    state.scene.tokens.find((t) => t.id === 'kobold-2')!.visible = false;
+    const { state: player } = await connect(state.identities[1].credential),
+      { state: dm } = await connect(state.identities[0].credential);
+    expect(player.combat.opportunities).toEqual([]);
+    expect(player.combat.pendingMovement).toBeNull();
+    expect(player.combat.help).toEqual([]);
+    expect(JSON.stringify(player)).not.toContain('secret-weapon');
+    expect(dm.combat.opportunities?.length).toBe(1);
+  });
+  it('filters fogged tokens and their turn logs, and keeps personal compendia private', async () => {
+    const { client: dm } = await connect(server.engine.state.identities[0].credential),
+      { client: player } = await connect(server.engine.state.identities[1].credential);
+    expect(
+      (
+        await request(player, 'library:command', {
+          requestId: randomUUID(),
+          kind: 'save',
+          entry: {
+            id: 'my-gear',
+            ownerId: 'dm',
+            name: 'Prywatny drobiazg',
+            kind: 'item',
+            shared: false,
+            tags: [],
+            data: { id: 'gear', name: 'Prywatny drobiazg', quantity: 1, location: 'backpack' },
+          },
+        })
+      ).ok,
+    ).toBe(true);
+    const dmState = await request<Snapshot>(dm, 'session:sync', {});
+    if (!dmState.ok) throw Error('sync');
+    expect(dmState.data.compendium).toEqual([]);
+    expect((await request(dm, 'scene:fog', { requestId: randomUUID(), kind: 'cover' })).ok).toBe(
+      true,
+    );
+    const start = await request(dm, 'combat:command', {
+      requestId: randomUUID(),
+      revision: server.engine.state.combat.revision,
+      kind: 'start',
+      tokenIds: ['lira', 'kobold-1'],
+    });
+    expect(start.ok).toBe(true);
+    const response = await request<Snapshot>(player, 'session:sync', {});
+    if (!response.ok) throw Error('sync');
+    expect(response.data.scene.tokens.map((t) => t.id)).toEqual(['lira']);
+    expect(response.data.combat.actors.map((t) => t.id)).toEqual(['lira']);
+    expect(JSON.stringify(response.data.chat)).not.toContain('Kobold 1');
+    expect(response.data.compendium?.[0].ownerId).toBe('lira');
+    expect(
+      (await request(player, 'scene:fog', { requestId: randomUUID(), kind: 'clear' })).ok,
+    ).toBe(false);
+    const target = server.engine.state.scene.tokens.find((t) => t.id === 'kobold-1')!;
+    expect(
+      (
+        await request(dm, 'scene:fog', {
+          requestId: randomUUID(),
+          kind: 'paint',
+          x: target.x,
+          y: target.y,
+          radius: 0,
+        })
+      ).ok,
+    ).toBe(true);
+    const revealed = await request<Snapshot>(player, 'session:sync', {});
+    if (!revealed.ok) throw Error('sync');
+    expect(revealed.data.scene.tokens.map((t) => t.id)).toContain('kobold-1');
+  });
+  it('starts combat only for DM, filters hidden initiative and combat logs, and preserves turns on reconnect', async () => {
+    const { client: player } = await connect(server.engine.state.identities[1].credential);
+    const { client: dm } = await connect(server.engine.state.identities[0].credential);
+    const begin = {
+      requestId: randomUUID(),
+      kind: 'start',
+      revision: 0,
+      tokenIds: ['lira', 'borin', 'kobold-1'],
+    };
+    expect((await request(player, 'combat:command', begin)).ok).toBe(false);
+    await request(dm, 'token:visibility', { tokenId: 'kobold-1', visible: false });
+    expect((await request(dm, 'combat:command', begin)).ok).toBe(true);
+    const response = await request<Snapshot>(player, 'session:sync', {});
+    if (!response.ok) throw new Error('sync failed');
+    expect(response.data.combat.active).toBe(true);
+    expect(response.data.combat.actors.map((a) => a.id)).not.toContain('kobold-1');
+    expect(JSON.stringify(response.data.chat)).not.toContain('Kobold 1');
+    player.disconnect();
+    const { state } = await connect(server.engine.state.identities[1].credential);
+    expect(state.combat.round).toBe(1);
+    const saved = JSON.parse(await readFile(path.join(directory, 'campaign.json'), 'utf8'));
+    expect(saved.combat.actors).toHaveLength(3);
+  });
+  it('routes concentration checks only to the owner and DM, and rejects a foreign answer', async () => {
+    const { client: dm } = await connect(server.engine.state.identities[0].credential);
+    const { client: borin } = await connect(server.engine.state.identities[2].credential);
+    const { client: lira } = await connect(server.engine.state.identities[1].credential);
+    await request(borin, 'character:action', {
+      requestId: randomUUID(),
+      characterId: 'borin',
+      kind: 'spell',
+      key: 'invisibility',
+      mode: 'normal',
+      slotLevel: 2,
+    });
+    expect(server.engine.state.characters[1].concentration).toBeNull();
+    expect(
+      (
+        await request(dm, 'action:decision', {
+          requestId: randomUUID(),
+          kind: 'approve',
+          id: server.engine.state.proposals[0].id,
+        })
+      ).ok,
+    ).toBe(true);
+    const c = server.engine.state.characters[1];
+    await request(dm, 'character:resource', {
+      requestId: randomUUID(),
+      characterId: 'borin',
+      revision: c.revision,
+      kind: 'hp',
+      value: -1,
+    });
+    const response = await request<Snapshot>(borin, 'session:sync', {}),
+      other = await request<Snapshot>(lira, 'session:sync', {});
+    if (!response.ok || !other.ok) throw new Error('sync failed');
+    const check = response.data.combat.checks.find((c) => c.success === null)!;
+    expect(check.dc).toBe(10);
+    expect(other.data.combat.checks).toHaveLength(0);
+    expect(
+      (
+        await request(lira, 'combat:command', {
+          requestId: randomUUID(),
+          revision: response.data.combat.revision,
+          kind: 'check',
+          id: check.id,
+        })
+      ).ok,
+    ).toBe(false);
+    expect(
+      (
+        await request(borin, 'combat:command', {
+          requestId: randomUUID(),
+          revision: response.data.combat.revision,
+          kind: 'check',
+          id: check.id,
+          choice: 'fail',
+        })
+      ).ok,
+    ).toBe(true);
+    expect(server.engine.state.characters[1].concentration).toBeNull();
+  });
+  it('filters private sheets and rejects editing or rolling another player character', async () => {
+    const { client, state } = await connect(server.engine.state.identities[1].credential);
+    expect(state.characters.map((c) => c.id)).toEqual(['lira']);
+    expect(JSON.stringify(state.characters)).not.toContain('Wizard');
+    const foreign = structuredClone(server.engine.state.characters[1]);
+    foreign.notes = 'forged';
+    expect(
+      (await request(client, 'character:save', { requestId: randomUUID(), character: foreign })).ok,
+    ).toBe(false);
+    expect(
+      (
+        await request(client, 'character:action', {
+          requestId: randomUUID(),
+          characterId: 'borin',
+          kind: 'spell',
+          key: 'fire-bolt',
+          mode: 'normal',
+        })
+      ).ok,
+    ).toBe(false);
+    const { state: dmState } = await connect(server.engine.state.identities[0].credential);
+    expect(dmState.characters).toHaveLength(2);
+  });
+  it('broadcasts slot use, ignores forged roll bonuses and preserves sheets on reconnect', async () => {
+    const { client: player } = await connect(server.engine.state.identities[2].credential);
+    const { client: dm } = await connect(server.engine.state.identities[0].credential);
+    const input = {
+      requestId: randomUUID(),
+      characterId: 'borin',
+      kind: 'spell',
+      key: 'sleep',
+      mode: 'normal',
+      slotLevel: 2,
+      bonus: 999,
+      dice: [20],
+    };
+    expect((await request(player, 'character:action', input)).ok).toBe(true);
+    expect(server.engine.state.characters[1].slots[1].remaining).toBe(2);
+    const update = new Promise<Snapshot>((resolve) => {
+      const done = (snapshot: Snapshot) => {
+        if (snapshot.characters.find((c) => c.id === 'borin')?.slots[1].remaining === 1) {
+          dm.off('session:snapshot', done);
+          resolve(snapshot);
+        }
+      };
+      dm.on('session:snapshot', done);
+    });
+    expect(
+      (
+        await request(dm, 'action:decision', {
+          requestId: randomUUID(),
+          kind: 'approve',
+          id: input.requestId,
+        })
+      ).ok,
+    ).toBe(true);
+    const snapshot = await update;
+    expect(snapshot.characters[1].slots[1].remaining).toBe(1);
+    expect(snapshot.chat.find((e) => e.id === input.requestId)?.roll?.dice).toHaveLength(7);
+    expect(snapshot.chat.find((e) => e.id === input.requestId)?.roll?.bonus).toBe(0);
+    expect((await request(player, 'character:action', input)).ok).toBe(true);
+    player.disconnect();
+    const { state } = await connect(server.engine.state.identities[2].credential);
+    expect(state.characters[0].slots[1].remaining).toBe(1);
+    expect(state.chat.filter((e) => e.roll)).toHaveLength(1);
+    const saved = JSON.parse(await readFile(path.join(directory, 'campaign.json'), 'utf8'));
+    expect(saved.characters[1].slots[1].remaining).toBe(1);
+  });
+  it('authenticates invitations and strips DM credentials from player snapshots', async () => {
+    const { state } = await connect(server.engine.state.identities[1].credential, {
+      role: 'dm',
+      id: 'dm',
+    });
+    expect(state.me.role).toBe('player');
+    expect(state.invites).toBeUndefined();
+    expect(JSON.stringify(state)).not.toContain(server.engine.state.identities[0].credential);
+    await expect(connect('invalid-invitation')).rejects.toThrow('Zaproszenie');
+  });
+  it('synchronizes a movement, rejects another owner and supplies the committed position after reconnect', async () => {
+    const { client: a } = await connect(server.engine.state.identities[1].credential);
+    const { client: b } = await connect(server.engine.state.identities[2].credential);
+    const dragId = randomUUID();
+    expect((await request(b, 'token:begin', { tokenId: 'lira', dragId })).ok).toBe(false);
+    expect((await request(a, 'token:begin', { tokenId: 'lira', dragId })).ok).toBe(true);
+    const data = {
+      tokenId: 'lira',
+      dragId,
+      requestId: randomUUID(),
+      revision: 0,
+      seq: 1,
+      x: 700,
+      y: 600,
+    };
+    const update = new Promise<Snapshot>((resolve) => b.once('session:snapshot', resolve));
+    expect((await request(a, 'token:commit', data)).ok).toBe(true);
+    expect((await update).scene.tokens[0]).toMatchObject({ x: 696, y: 600, revision: 1 });
+    expect((await request(a, 'token:commit', data)).ok).toBe(true);
+    a.disconnect();
+    const { state } = await connect(server.engine.state.identities[1].credential);
+    expect(state.scene.tokens[0]).toMatchObject({ x: 696, y: 600, revision: 1 });
+    const saved = JSON.parse(await readFile(path.join(directory, 'campaign.json'), 'utf8'));
+    expect(saved.scene.tokens[0].x).toBe(696);
+  });
+  it('filters hidden units on the server and prevents players changing visibility', async () => {
+    const { client: dm } = await connect(server.engine.state.identities[0].credential);
+    const { client: player } = await connect(server.engine.state.identities[1].credential);
+    expect(
+      (await request(player, 'token:visibility', { tokenId: 'kobold-1', visible: false })).ok,
+    ).toBe(false);
+    await request(dm, 'token:visibility', { tokenId: 'kobold-1', visible: false });
+    const response = await request<Snapshot>(player, 'session:sync', {});
+    expect(response.ok && response.data.scene.tokens.some((token) => token.id === 'kobold-1')).toBe(
+      false,
+    );
+  });
+  it('releases dragging on disconnect and does not persist preview coordinates', async () => {
+    const { client } = await connect(server.engine.state.identities[1].credential);
+    const dragId = randomUUID();
+    await request(client, 'token:begin', { tokenId: 'lira', dragId });
+    await request(client, 'token:preview', { tokenId: 'lira', dragId, seq: 1, x: 900, y: 700 });
+    client.disconnect();
+    const { client: restored, state } = await connect(server.engine.state.identities[1].credential);
+    expect(state.scene.tokens[0].x).toBe(408);
+    expect(
+      (await request(restored, 'token:begin', { tokenId: 'lira', dragId: randomUUID() })).ok,
+    ).toBe(true);
+  });
+  it('does not expose a local host session to a hostile browser origin', async () => {
+    const response = await fetch(`${address}/api/local-session`, {
+      headers: { Origin: 'https://outside.example' },
+    });
+    expect(response.status).toBe(403);
+  });
+  it('validates message size and permits only DM map uploads', async () => {
+    const { client } = await connect(server.engine.state.identities[1].credential);
+    expect(
+      (await request(client, 'chat:message', { requestId: randomUUID(), text: 'x'.repeat(501) }))
+        .ok,
+    ).toBe(false);
+    const response = await fetch(`${address}/api/map`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${server.engine.state.identities[1].credential}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'map', data: 'invalid' }),
+    });
+    expect(response.status).toBe(403);
+  });
+  it('keeps 50 committed moves in sync and restores the final position after a host restart', async () => {
+    const credential = server.engine.state.identities[1].credential;
+    const { client: player } = await connect(credential);
+    for (let index = 0; index < 50; index++) {
+      const dragId = randomUUID();
+      expect((await request(player, 'token:begin', { tokenId: 'lira', dragId })).ok).toBe(true);
+      expect(
+        (
+          await request(player, 'token:commit', {
+            tokenId: 'lira',
+            dragId,
+            requestId: randomUUID(),
+            seq: 1,
+            revision: index,
+            x: 408 + (index % 10) * 48,
+            y: 504,
+          })
+        ).ok,
+      ).toBe(true);
+    }
+    const result = await request<Snapshot>(player, 'session:sync', {});
+    expect(result.ok && result.data.scene.tokens[0]).toMatchObject({
+      x: 840,
+      y: 504,
+      revision: 50,
+    });
+    clients.forEach((client) => client.disconnect());
+    clients = [];
+    await server.close();
+    server = await createApp({ directory });
+    address = await server.app.listen({ port: 0, host: '127.0.0.1' });
+    const { state } = await connect(credential);
+    expect(state.scene.tokens[0]).toMatchObject({ x: 840, y: 504, revision: 50 });
+  });
+});

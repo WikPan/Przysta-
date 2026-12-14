@@ -1,0 +1,424 @@
+:root,
+[data-theme='graphite'] {
+  --surface-0: #111214;
+  --surface-1: #191a1e;
+  --surface-2: #212327;
+  --surface-3: #2c2e34;
+  --text: #e6e7eb;
+  --muted: #a0a3ac;
+  --stroke: #ffffff13;
+  --accent: #c4c9d3;
+  --gold: #c4c9d3;
+  --gold-dark: #a8aeb9;
+  --panel: var(--surface-1);
+  --line: var(--stroke);
+  --green: #88b6a6;
+}
+[data-theme='obsidian'] {
+  --surface-0: #08090a;
+  --surface-1: #111214;
+  --surface-2: #191a1d;
+  --surface-3: #24262b;
+  --stroke: #ffffff16;
+  --accent: #d0d3db;
+  --gold: #d0d3db;
+}
+[data-theme='slate'] {
+  --surface-0: #101419;
+  --surface-1: #181e25;
+  --surface-2: #222a34;
+  --surface-3: #2d3945;
+  --stroke: #c4dcf018;
+  --accent: #b9cad9;
+  --gold: #b9cad9;
+}
+[data-theme='ember'] {
+  --surface-0: #171615;
+  --surface-1: #201e1c;
+  --surface-2: #2a2724;
+  --surface-3: #39332f;
+  --stroke: #ebd5bf17;
+  --accent: #d4c7b9;
+  --gold: #d4c7b9;
+}
+[data-theme='midnight'] {
+  --surface-0: #0c111d;
+  --surface-1: #141d2d;
+  --surface-2: #1b2840;
+  --surface-3: #2a3952;
+  --text: #e7eefb;
+  --muted: #a9bad4;
+  --stroke: #a8c6ff29;
+  --accent: #b6cdf3;
+  --gold: #b6cdf3;
+  --gold-dark: #91abd4;
+}
+[data-theme='forest'] {
+  --surface-0: #0e1716;
+  --surface-1: #172321;
+  --surface-2: #20302b;
+  --surface-3: #30453b;
+  --text: #e7f0e9;
+  --muted: #acc3b6;
+  --stroke: #a9d8bd29;
+  --accent: #b7dac2;
+  --gold: #b7dac2;
+  --gold-dark: #8db79c;
+}
+[data-theme='amethyst'] {
+  --surface-0: #15121c;
+  --surface-1: #201b2a;
+  --surface-2: #2b2538;
+  --surface-3: #3e3450;
+  --text: #efeaf7;
+  --muted: #c1b2d3;
+  --stroke: #c8b0ef29;
+  --accent: #d3bfe9;
+  --gold: #d3bfe9;
+  --gold-dark: #b299cb;
+}
+html,
+body,
+#root,
+.app-shell,
+.workspace {
+  background: var(--surface-0);
+  color: var(--text);
+}
+.topbar,
+.rail,
+.scene-header,
+.character-header,
+.character-tabs,
+.character-toolbar,
+.sidebar,
+.sidebar-tabs,
+.table-footer,
+.sheet-scroll,
+.character-workspace {
+  background: var(--surface-1);
+  border-color: var(--stroke);
+}
+.brand strong,
+.campaign-label > strong,
+.scene-title h1,
+.character-header h1,
+.sheet-section h2,
+.section-heading h3,
+.character-tabs button.active {
+  color: var(--text);
+}
+.brand-mark,
+.brand-mark svg {
+  color: var(--accent);
+}
+.brand div > span,
+.campaign-label > span,
+.character-header .eyebrow,
+.scene-title .eyebrow {
+  color: var(--muted);
+}
+.map-region,
+.map-canvas,
+.table-area {
+  background: var(--surface-0);
+}
+.scene-panel,
+.chat,
+.dice-tray {
+  background: var(--surface-1);
+  border-color: var(--stroke);
+}
+.health-card,
+.defense-card,
+.small-stats,
+.sheet-section,
+.action-card,
+.action-card-title,
+.spellbook-stats,
+.trait-summary,
+.inventory-item,
+.extras-form,
+.item-editor,
+.character-editor,
+.spell-library,
+.quick-dock,
+.combat-hud,
+.combat-checks,
+.cast-composer,
+.turn-ribbon,
+.modal,
+.inspect-popover {
+  background: var(--surface-2);
+  border-color: var(--stroke);
+  color: var(--text);
+}
+.ability-grid button {
+  background: var(--surface-2);
+  border-color: var(--stroke);
+}
+.ability-grid button:hover,
+.token-row:hover {
+  background: var(--surface-3);
+  border-color: var(--accent);
+}
+.skill-group,
+.trait-summary > div,
+.feature-editor,
+.bonus-edit-row,
+.combat-resolution,
+.chat-entry .roll-card,
+.combat-weapon,
+.combat-spell,
+.quick-action,
+.spell-tags > span,
+.inventory-tabs,
+.spell-filters {
+  background: var(--surface-1);
+  border-color: var(--stroke);
+}
+.character-workspace input:not([type='checkbox']),
+.character-workspace select,
+.character-workspace textarea,
+.chat-input,
+.chat-input textarea,
+.dice-expression input,
+.dice-console input,
+.combat-hud input,
+.combat-hud select,
+.cast-composer select,
+.combat-checks select,
+.modal input,
+.modal select {
+  background: var(--surface-0);
+  color: var(--text);
+  border-color: var(--stroke);
+}
+.button.primary {
+  background: var(--accent);
+  color: var(--surface-0);
+  border: 1px solid transparent;
+}
+.button.primary:hover {
+  background: color-mix(in srgb, var(--accent) 85%, white);
+}
+.button.secondary {
+  background: var(--surface-2);
+  color: var(--text);
+  border-color: var(--stroke);
+}
+.rail button {
+  color: var(--muted);
+}
+.rail button.active {
+  color: var(--text);
+  background: var(--surface-3);
+  border-color: var(--stroke);
+}
+.token-row,
+.token-row.selected {
+  background: var(--surface-2);
+  border-color: var(--stroke);
+}
+.token-row .token-info strong {
+  color: var(--text);
+}
+.token-row .token-info > span,
+.token-row .token-info small {
+  color: var(--muted);
+}
+.slot-bar,
+.combat-hud-pinned {
+  background: var(--surface-2);
+  box-shadow: 0 7px 10px var(--surface-2);
+}
+.combat-hud > header {
+  background: var(--surface-2);
+}
+.map-toolbar {
+  background: var(--surface-1);
+  border-color: var(--stroke);
+}
+.map-toolbar button {
+  color: var(--muted);
+}
+.map-toolbar button.active {
+  background: var(--surface-3);
+  color: var(--accent);
+}
+.sheet-modes,
+.roll-mode {
+  background: var(--surface-0);
+  border-color: var(--stroke);
+}
+.sheet-modes button.active,
+.roll-mode button.active {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.defense-card > span,
+.defense-card > svg {
+  color: var(--armor);
+}
+.skill-group h3 {
+  color: var(--text);
+}
+.skill-list button {
+  color: var(--text);
+  border-color: var(--stroke);
+}
+.ability-grid span {
+  color: var(--muted);
+}
+.sheet-section p,
+.sheet-notes p {
+  color: var(--muted);
+}
+.action-symbol {
+  background: var(--surface-1);
+}
+.dice-types button,
+.dice-expression button {
+  background: var(--surface-2);
+  border-color: var(--stroke);
+}
+.inspect-popover {
+  box-shadow: 0 12px 40px #0009;
+}
+.turn-ribbon .current {
+  background: #7aa99e1a;
+  border-color: #7aa99e77;
+}
+.character-header-actions .button {
+  font-size: 11px;
+}
+.scene-panel .section-heading > span,
+.chat-byline time,
+.tiny-label {
+  color: var(--muted);
+}
+.table-footer {
+  color: var(--muted);
+}
+.trait-summary small {
+  color: var(--muted);
+}
+.detached-sheet {
+  background: var(--surface-0);
+}
+.cast-concentration-note,
+.concentration-banner {
+  background: var(--surface-2);
+  border-color: var(--stroke);
+  color: var(--magic);
+}
+.spell-description-link,
+.spell-detail > span,
+.spell-tags > span {
+  color: var(--muted);
+}
+.inventory-tabs button.active,
+.spell-filters button.active {
+  background: var(--surface-3);
+  color: var(--text);
+  border-color: var(--stroke);
+}
+.combat-resource.available {
+  background: #7aa99e1b;
+  border-color: #7aa99e3b;
+}
+.combat-resource.used {
+  background: var(--surface-1);
+  border-color: var(--stroke);
+}
+.theme-swatch[aria-pressed='true'] {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* Local appearance choices; combat colors retain their own semantic palette. */
+.theme-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 8px;
+}
+.theme-swatch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 45px;
+  text-align: left;
+  border-radius: 9px;
+  transition: border-color 140ms ease;
+}
+.theme-swatch.midnight i {
+  background: linear-gradient(135deg, #141d2d 50%, #b6cdf3 50%);
+}
+.theme-swatch.forest i {
+  background: linear-gradient(135deg, #172321 50%, #b7dac2 50%);
+}
+.theme-swatch.amethyst i {
+  background: linear-gradient(135deg, #201b2a 50%, #d3bfe9 50%);
+}
+.connection-help {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid #d5b87555;
+  border-radius: 10px;
+  background: var(--surface-1, #191a1e);
+  color: var(--text, #e6e7eb);
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.connection-help summary {
+  color: #e4c990;
+  cursor: pointer;
+  font-size: 12px;
+}
+.connection-help summary svg {
+  vertical-align: middle;
+  margin-right: 7px;
+}
+.connection-help p {
+  margin: 8px 0;
+  color: var(--muted, #a0a3ac);
+}
+.connection-help ol {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.connection-help li + li {
+  margin-top: 6px;
+}
+.connection-interrupted {
+  position: fixed;
+  top: 64px;
+  left: 76px;
+  z-index: 81;
+  width: min(390px, calc(100vw - 100px));
+  max-height: calc(100dvh - 100px);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid #d5b87555;
+  border-radius: 10px;
+  background: var(--surface-2, #212327);
+  box-shadow: 0 8px 24px #0005;
+  color: #e4c990;
+  font-size: 12px;
+}
+.connection-interrupted .connection-help {
+  border: 0;
+  margin: 4px 0 0;
+  padding: 0;
+  background: transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-swatch {
+    transition: none;
+  }
+}
+
+.join-card {
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}

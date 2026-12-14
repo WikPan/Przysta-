@@ -1,0 +1,730 @@
+import { xpThresholds } from '../shared/experience.js';
+import { hitDieHealing } from '../shared/feat-development.js';
+import { wildShape, advanceShapeTime } from './wild-shape.js';
+import { applyBackgroundEquipment } from '../shared/background-equipment.js';
+import { advanceUndeadTime } from './undead.js';
+import { finishDevelopment } from './development.js';
+import { developmentErrors } from '../shared/development.js';
+import { applyStartingEquipment } from '../shared/starting-equipment.js';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { blankCharacter, characterSchema, modifier, type Character } from '../shared/characters.js';
+import { removeSummon } from './entity-lifecycle.js';
+import {
+  progressionSchema,
+  campaignSettingsSchema,
+  type Progression,
+} from '../shared/progression-schema.js';
+import {
+  applyProgression,
+  classes,
+  races,
+  validateProgression,
+  hasSubclass,
+  classLevel,
+} from '../shared/rule-packs.js';
+import { generatedFeatures, profileHP } from '../shared/character-build.js';
+import type { Campaign, Identity } from '../shared/model.js';
+import { snapPosition } from '../shared/model.js';
+import { ownCharacter } from './character-actions.js';
+import { endConcentration, consumeAction, receiveHealing } from './combat-rules.js';
+import { rollExpression } from '../shared/dice.js';
+import { audit } from './rules-runtime.js';
+import { RuleError } from './errors.js';
+import { backgrounds } from '../shared/backgrounds.js';
+export const manageSchema = z.object({
+  requestId: z.string().uuid(),
+  kind: z.enum([
+    'experience',
+    'wildShape',
+    'time',
+    'build',
+    'advance',
+    'configure',
+    'rest',
+    'dawn',
+    'resource',
+    'portent',
+    'summon',
+    'dismiss',
+    'settings',
+    'import',
+  ]),
+  characterId: z.string().max(80).default(''),
+  revision: z.number().int().nonnegative().optional(),
+  name: z.string().trim().max(60).default(''),
+  surname: characterSchema.shape.surname.optional(),
+  portrait: characterSchema.shape.portrait.optional(),
+  ownerId: z.string().max(80).optional(),
+  plan: progressionSchema.optional(),
+  abilities: characterSchema.shape.abilities.optional(),
+  classId: z.string().max(80).default(''),
+  hpValue: z.number().int().min(1).max(30).optional(),
+  rest: z.enum(['short', 'long']).default('short'),
+  hitDiceSpend: z.record(z.string(), z.number().int().min(0).max(20)).default({}),
+  resourceId: z.string().max(80).default(''),
+  minutes: z.number().int().min(1).max(1440).optional(),
+  amount: z.number().int().min(1).max(1000).default(1),
+  targetId: z.string().max(80).default(''),
+  index: z.number().int().min(0).max(2).default(0),
+  summon: z
+    .object({
+      name: z.string().trim().min(1).max(60),
+      hp: z.number().int().min(1).max(9999),
+      ac: z.number().int().min(1).max(30),
+      speed: z.number().int().min(0).max(300),
+      attack: z.number().int().min(-20).max(30),
+      damage: z.string().max(100),
+      mode: z.enum(['own', 'after-owner']),
+      expiresOn: z.enum(['dismiss', 'concentration', 'long']),
+    })
+    .optional(),
+  settings: campaignSettingsSchema.optional(),
+  xpAmount: z
+    .number()
+    .int()
+    .min(-1000000)
+    .max(1000000)
+    .refine((n) => n !== 0)
+    .optional(),
+  xpRecipients: z.array(z.string().max(80)).min(1).max(30).optional(),
+  splitXP: z.boolean().default(true),
+  xpReason: z.string().trim().max(160).default(''),
+  character: characterSchema.optional(),
+  recoverySlots: z.array(z.number().int().min(0).max(9)).length(9).optional(),
+});
+// Refined character schemas do not expose .shape in every Zod version.
+export type ManageInput = z.infer<typeof manageSchema>;
+function requireDM(person: Identity) {
+  if (person.role !== 'dm')
+    throw new RuleError('Tylko DM zarządza ustawieniami kampanii i świtem.');
+}
+function assertProfile(state: Campaign, p: Progression, c: Character, development = true) {
+  const errors = [
+    ...validateProgression(p, state.settings),
+    ...(development ? developmentErrors(p, c.abilities) : []),
+  ];
+  if (p.classes.length > 1) {
+    const ok: Record<string, boolean> = {
+      barbarian: c.abilities.str >= 13,
+      bard: c.abilities.cha >= 13,
+      cleric: c.abilities.wis >= 13,
+      druid: c.abilities.wis >= 13,
+      fighter: c.abilities.str >= 13 || c.abilities.dex >= 13,
+      monk: c.abilities.dex >= 13 && c.abilities.wis >= 13,
+      paladin: c.abilities.str >= 13 && c.abilities.cha >= 13,
+      ranger: c.abilities.dex >= 13 && c.abilities.wis >= 13,
+      rogue: c.abilities.dex >= 13,
+      sorcerer: c.abilities.cha >= 13,
+      warlock: c.abilities.cha >= 13,
+      wizard: c.abilities.int >= 13,
+    };
+    for (const cl of p.classes)
+      if (!ok[cl.classId]) errors.push(`Niespełnione atrybuty multiclass: ${cl.classId}.`);
+  }
+  if (errors.length) throw new RuleError(errors.join(' '));
+}
+function fillHistory(
+  state: Campaign,
+  p: Progression,
+  hpValue: number | undefined,
+  die: (s: number) => number,
+) {
+  const count = p.classes.reduce((n, cl) => n + cl.level, 0);
+  if (p.hpHistory.length === count) return;
+  p.hpHistory = [];
+  for (const cl of p.classes)
+    for (let i = 0; i < cl.level; i++) {
+      const sides = classes.find((c) => c.id === cl.classId)!.die;
+      const first = p.hpHistory.length === 0;
+      const method = first ? 'maximum' : state.settings.hpMethod;
+      const value = first
+        ? sides
+        : method === 'average'
+          ? sides / 2 + 1
+          : method === 'roll'
+            ? die(sides)
+            : hpValue;
+      if (!value) throw new RuleError('Podaj ręczny przyrost HP bez modyfikatora CON.');
+      p.hpHistory.push({ classId: cl.classId, method, value });
+    }
+}
+function addToken(
+  state: Campaign,
+  c: Character,
+  kind: 'hero' | 'creature' = 'hero',
+  near?: string,
+) {
+  const token = state.scene.tokens.find((t) => t.id === near);
+  const point = snapPosition(
+    {
+      x: (token?.x ?? state.scene.grid.size * 1.5) + state.scene.grid.size,
+      y: token?.y ?? state.scene.grid.size * 2.5,
+    },
+    state.scene,
+  );
+  state.scene.tokens.push({
+    id: c.id,
+    name: c.name,
+    subtitle: c.summon
+      ? 'Summon · ' + (state.characters.find((ch) => ch.id === c.summon!.parentId)?.name ?? 'Gracz')
+      : c.className,
+    initials: c.name.slice(0, 2),
+    kind,
+    color: c.summon ? '#83b6ad' : '#a9adb8',
+    ownerId: c.ownerId,
+    ...point,
+    revision: 0,
+    visible: true,
+  });
+}
+function restoreItem(
+  state: Campaign,
+  c: Character,
+  event: 'short' | 'long' | 'dawn',
+  die: (s: number) => number,
+) {
+  for (const item of c.inventory) {
+    const charges = item.charges;
+    if (
+      !charges ||
+      item.quantity <= 0 ||
+      (charges.recharge !== event && !(event === 'long' && charges.recharge === 'short'))
+    )
+      continue;
+    const previous = charges.remaining;
+    if (charges.recovery) {
+      let rolled;
+      try {
+        rolled = rollExpression(charges.recovery, die);
+      } catch {
+        throw new RuleError(`Nieprawidłowy wzór odnowienia: ${item.name}.`);
+      }
+      charges.remaining = Math.max(0, Math.min(charges.max, previous + Math.max(0, rolled.result)));
+      audit(
+        state,
+        `${c.name}: ${item.name} — odnowiono ${charges.remaining - previous} ładunków.`,
+        [c.id],
+        { label: `Odnowienie: ${item.name}`, mode: 'normal', ...rolled },
+      );
+    } else {
+      charges.remaining = charges.max;
+      audit(state, `${c.name}: ${item.name} — ${charges.remaining}/${charges.max} ładunków.`, [
+        c.id,
+      ]);
+    }
+  }
+}
+export function manageCharacter(
+  state: Campaign,
+  person: Identity,
+  input: ManageInput,
+  die: (s: number) => number,
+) {
+  if (input.kind === 'time') {
+    requireDM(person);
+    if (state.combat.active) throw new RuleError('Upływ czasu poza walką. Zakończ najpierw walkę.');
+    advanceUndeadTime(state, input.minutes ?? 60);
+    advanceShapeTime(state, input.minutes ?? 60);
+    const rounds = (input.minutes ?? 60) * 10;
+    const expired = state.combat.effects.filter(
+      (e) => e.expiresRound !== null && e.expiresRound - state.combat.round <= rounds,
+    );
+    for (const con of [...state.combat.concentrations])
+      if (con.expiresRound !== null && con.expiresRound - state.combat.round <= rounds)
+        endConcentration(state, con.actorId, 'upłynął czas');
+    state.combat.effects = state.combat.effects.filter((e) => !expired.some((x) => x.id === e.id));
+    for (const e of state.combat.effects) if (e.expiresRound !== null) e.expiresRound -= rounds;
+    for (const con of state.combat.concentrations)
+      if (con.expiresRound !== null) con.expiresRound -= rounds;
+    state.combat.zones = state.combat.zones.filter(
+      (z) => z.expiresRound === null || z.expiresRound - state.combat.round > rounds,
+    );
+    for (const zone of state.combat.zones)
+      if (zone.expiresRound !== null) zone.expiresRound -= rounds;
+    audit(state, `DM: upłynęło ${input.minutes ?? 60} minut. Efekty czasowe zaktualizowane.`);
+    return;
+  }
+  if (input.kind === 'experience') {
+    requireDM(person);
+    const ids = [...new Set(input.xpRecipients ?? [])];
+    if (!input.xpAmount || !ids.length) throw new RuleError('Podaj pulę XP i wybierz postacie.');
+    const recipients = ids.map((id) => state.characters.find((c) => c.id === id));
+    if (
+      recipients.some(
+        (c) =>
+          !c ||
+          c.summon ||
+          c.familiar ||
+          !state.scene.tokens.some((t) => t.id === c.id && t.kind === 'hero'),
+      )
+    )
+      throw new RuleError('XP można przyznać postaciom drużyny, nie przywołańcom ani potworom.');
+    const each = input.splitXP ? Math.trunc(input.xpAmount / ids.length) : input.xpAmount;
+    if (!each) throw new RuleError('Pula XP jest mniejsza niż liczba postaci.');
+    if (each < 0 && !input.xpReason) throw new RuleError('Podaj powód korekty XP.');
+    if (recipients.some((c) => c!.experience + each < 0 || c!.experience + each > 1000000000))
+      throw new RuleError('Przekroczony limit XP.');
+    for (const c of recipients) {
+      c!.experience += each;
+      c!.revision++;
+    }
+    audit(
+      state,
+      `XP: ${each} dla każdej z postaci: ${recipients.map((c) => c!.name).join(', ')}.${input.splitXP && input.xpAmount % ids.length ? ` Reszta puli: ${input.xpAmount % ids.length} XP (nieprzyznana).` : ''}${input.xpReason ? ` ${input.xpReason}` : ''}`,
+      ids,
+    );
+    return;
+  }
+  if (input.kind === 'settings') {
+    requireDM(person);
+    if (!input.settings) throw new RuleError('Brak ustawień.');
+    if (input.settings.advancement === 'xp' && state.settings.advancement !== 'xp') {
+      for (const c of state.characters.filter((c) => !c.summon && !c.familiar)) {
+        const minimum = xpThresholds[c.level - 1];
+        if (c.experience < minimum) {
+          c.experience = minimum;
+          c.revision++;
+        }
+      }
+    }
+    state.settings = input.settings;
+    return;
+  }
+  if (input.kind === 'dawn') {
+    requireDM(person);
+    for (const c of state.characters) {
+      restoreItem(state, c, 'dawn', die);
+      for (const r of c.resources) if (r.recharge === 'dawn') r.remaining = r.max;
+      c.revision++;
+    }
+    audit(state, 'DM rozpoczął nowy świt. Odnowienia dzienne zostały rozliczone.');
+    return;
+  }
+  if (input.kind === 'build') {
+    if (!input.plan || !input.name) throw new RuleError('Uzupełnij imię i plan postaci.');
+    if (state.characters.length >= 50) throw new RuleError('Limit 50 kart.');
+    const owner = person.role === 'dm' ? (input.ownerId ?? person.id) : person.id;
+    if (!state.identities.some((p) => p.id === owner))
+      throw new RuleError('Nieprawidłowy właściciel.');
+    const c = blankCharacter(randomUUID(), owner, input.name);
+    c.surname = input.surname ?? '';
+    c.portrait = input.portrait ?? '';
+    if (input.abilities) c.abilities = input.abilities;
+    c.progression = structuredClone(input.plan);
+    c.progression.hpHistory = [];
+    assertProfile(state, c.progression, c, false);
+    fillHistory(state, c.progression, input.hpValue, die);
+    applyProgression(c);
+    const race = races.find((r) => r.id === c.progression!.raceId)!;
+    c.speed =
+      race.speed +
+      (race.id === 'elf' && c.progression.subraceId === 'wood' ? 5 : 0) +
+      (c.progression.feats.includes('mobile') ? 10 : 0);
+    c.languages = race.languages;
+    const first = classes.find((i) => i.id === c.progression!.classes[0].classId)!;
+    c.saveProficiencies = first.saves;
+    c.proficiencies.armor = first.armor;
+    c.proficiencies.weapons = first.weapons;
+    c.spellAbility = first.spell ?? 'int';
+    for (const key of c.progression.choices.skills ?? []) c.skillRanks[key] = 1;
+    const background = backgrounds.find((b) => b.id === c.progression?.choices.background?.[0]);
+    if (background) {
+      c.background = background.name;
+      for (const key of c.progression.choices.backgroundSkills ?? background.skills)
+        c.skillRanks[key] = 1;
+    }
+    finishDevelopment(c);
+    applyProgression(c);
+    assertProfile(state, c.progression, c);
+    generatedFeatures(c);
+    c.hp = { max: profileHP(c), current: profileHP(c), temp: 0 };
+    // Examples remain an explicit library choice; a class does not learn the entire library.
+    c.size = ['halfling', 'gnome'].includes(c.progression.raceId) ? 'small' : 'medium';
+    applyStartingEquipment(c, c.progression.choices.startingEquipment?.[0] ?? 'standard');
+    applyBackgroundEquipment(c);
+    if (hasSubclass(c, 'divination'))
+      c.portents = Array.from({ length: classLevel(c, 'wizard') >= 14 ? 3 : 2 }, () => die(20));
+    c.experience = xpThresholds[c.level - 1];
+    state.characters.push(characterSchema.parse(c));
+    addToken(state, c);
+    audit(state, `Utworzono ${c.name}: ${c.className}.`, [c.id]);
+    return c.id;
+  }
+  if (input.kind === 'import') {
+    if (state.combat.active) throw new RuleError('Import szkicu wykonaj poza walką.');
+    if (!input.character) throw new RuleError('Brak karty do importu.');
+    const previous = input.characterId ? ownCharacter(state, person, input.characterId) : null;
+    if (previous && input.revision !== previous.revision)
+      throw new RuleError('Karta zmieniła się od otwarcia importu.');
+    if (!previous && state.characters.length >= 50) throw new RuleError('Limit 50 kart.');
+    const c = characterSchema.parse({
+      ...input.character,
+      id: previous?.id ?? randomUUID(),
+      ownerId: previous?.ownerId ?? person.id,
+      revision: (previous?.revision ?? -1) + 1,
+      summon: previous?.summon ?? null,
+    });
+    if (c.progression) assertProfile(state, c.progression, c);
+    if (previous) {
+      state.characters[state.characters.indexOf(previous)] = c;
+      const token = state.scene.tokens.find((t) => t.id === c.id);
+      if (token) {
+        token.name = c.name;
+        token.initials = c.name.slice(0, 2);
+        token.subtitle = c.className;
+      }
+    } else {
+      state.characters.push(c);
+      addToken(state, c);
+    }
+    audit(state, `${c.name}: zaimportowano lokalną kartę.`, [c.id]);
+    return c.id;
+  }
+  const c = ownCharacter(state, person, input.characterId);
+  if (input.revision !== undefined && c.revision !== input.revision)
+    throw new RuleError('Karta zmieniła się. Spróbuj ponownie.');
+  if (input.kind === 'wildShape') {
+    wildShape(state, c, input.classId);
+    return;
+  }
+  if (['advance', 'configure'].includes(input.kind)) {
+    if (c.wildShape) throw new RuleError('Zakończ Wild Shape przed rozwojem postaci.');
+    if (state.combat.active) throw new RuleError('Rozwój postaci jest dostępny poza walką.');
+    const p = structuredClone(input.plan ?? c.progression);
+    if (!p) throw new RuleError('Najpierw zdefiniuj klasy postaci.');
+    if (
+      state.settings.advancement === 'xp' &&
+      p.classes.reduce((n, cl) => n + cl.level, 0) > c.level &&
+      c.experience < xpThresholds[Math.min(19, p.classes.reduce((n, cl) => n + cl.level, 0) - 1)]
+    )
+      throw new RuleError('Brakuje XP do następnego poziomu.');
+    if (input.kind === 'advance') {
+      const old = c.progression;
+      if (!old) throw new RuleError('Najpierw zdefiniuj klasy.');
+      if (p.classes.reduce((n, cl) => n + cl.level, 0) !== c.level + 1)
+        throw new RuleError('Awans zwiększa łączny poziom dokładnie o 1.');
+      for (const cl of old.classes) {
+        const next = p.classes.find((n) => n.classId === cl.classId);
+        if (!next || next.level < cl.level || next.level > cl.level + 1)
+          throw new RuleError('Nie można usuwać ani obniżać wcześniejszych klas.');
+      }
+      p.hpHistory = structuredClone(old.hpHistory);
+      const gained = p.classes.find(
+        (cl) => cl.level > (old.classes.find((o) => o.classId === cl.classId)?.level ?? 0),
+      )!;
+      if (!gained) throw new RuleError('Wybierz jedną klasę zdobywanego poziomu.');
+      const sides = classes.find((i) => i.id === gained.classId)!.die,
+        method = state.settings.hpMethod;
+      const value =
+        method === 'average' ? sides / 2 + 1 : method === 'roll' ? die(sides) : input.hpValue;
+      if (!value) throw new RuleError('Podaj przyrost HP.');
+      p.hpHistory.push({ classId: gained.classId, method, value });
+      if (method === 'roll')
+        audit(state, `${c.name}: kość HP przy awansie.`, [c.id], {
+          label: 'Awans · HP',
+          dice: [value],
+          bonus: modifier(c.abilities.con),
+          result: Math.max(1, value + modifier(c.abilities.con)),
+          mode: 'normal',
+          formula: `1d${sides} + CON`,
+          groups: [
+            { label: 'HP', sides, dice: [value], bonus: modifier(c.abilities.con), sign: 1 },
+          ],
+        });
+    } else fillHistory(state, p, input.hpValue, die);
+    const missing = c.hp.max - c.hp.current;
+    c.surname = input.surname ?? c.surname;
+    c.portrait = input.portrait ?? c.portrait;
+    const previousDevelopment = c.progression;
+    c.progression = p;
+    assertProfile(state, p, c, false);
+    finishDevelopment(c, previousDevelopment);
+    assertProfile(state, p, c);
+    applyProgression(c);
+    generatedFeatures(c);
+    c.hp.max = profileHP(c);
+    c.hp.current = Math.max(0, c.hp.max - missing);
+    c.revision++;
+    const token = state.scene.tokens.find((t) => t.id === c.id);
+    if (token) token.subtitle = c.className;
+    audit(state, `${c.name}: ${c.className}, maksimum HP ${c.hp.max}.`, [c.id]);
+    return c.id;
+  }
+  if (input.kind === 'rest') {
+    if (state.combat.active) throw new RuleError('Odpoczynek jest dostępny poza walką.');
+    if (input.rest === 'short')
+      for (const hd of c.hitDice) {
+        const count = input.hitDiceSpend[hd.classId] ?? 0;
+        if (count > hd.remaining) throw new RuleError('Za mało kości wytrzymałości.');
+        for (let i = 0; i < count; i++) {
+          const value = die(hd.sides),
+            recovery = hitDieHealing(c, value),
+            heal = recovery.amount;
+          c.hp.current = Math.min(c.hp.max, c.hp.current + heal);
+          audit(state, `${c.name}: short rest · kość wytrzymałości.`, [c.id], {
+            label: 'Short rest · leczenie',
+            detail: recovery.minimum
+              ? `Durable: minimum ${recovery.minimum} HP z każdej kości życia (po uwzględnieniu CON).`
+              : undefined,
+            dice: [value],
+            bonus: modifier(c.abilities.con),
+            result: heal,
+            mode: 'normal',
+            formula: `1d${hd.sides} + CON${recovery.minimum ? ` (min. ${recovery.minimum} HP)` : ''}`,
+            groups: [
+              {
+                label: 'Kość wytrzymałości',
+                sides: hd.sides,
+                dice: [value],
+                bonus: modifier(c.abilities.con),
+                sign: 1,
+              },
+            ],
+          });
+        }
+        hd.remaining -= count;
+      }
+    else {
+      if (c.hp.current === 0)
+        throw new RuleError('Long rest wymaga co najmniej 1 HP na początku odpoczynku.');
+      c.hp.current = c.hp.max;
+      c.hp.temp = 0;
+      c.slots.forEach((s) => (s.remaining = s.max));
+      let budget = Math.max(1, Math.floor(c.hitDice.reduce((n, d) => n + d.max, 0) / 2));
+      for (const hd of c.hitDice) {
+        const amount = Math.min(budget, hd.max - hd.remaining);
+        hd.remaining += amount;
+        budget -= amount;
+      }
+      endConcentration(state, c.id, 'zakończona odpoczynkiem');
+      c.rage.active = false;
+      c.flight.active = false;
+      if (hasSubclass(c, 'divination')) {
+        c.portents = Array.from({ length: classLevel(c, 'wizard') >= 14 ? 3 : 2 }, () => die(20));
+        audit(state, `${c.name}: nowe Portent.`, [c.id], {
+          label: 'Portent',
+          dice: c.portents,
+          bonus: 0,
+          result: c.portents.reduce((a, b) => a + b, 0),
+          mode: 'normal',
+          formula: `${c.portents.length}d20`,
+          groups: [
+            {
+              label: 'Przepowiednie (oddzielne wyniki)',
+              sides: 20,
+              dice: c.portents,
+              bonus: 0,
+              sign: 1,
+            },
+          ],
+        });
+      }
+    }
+    c.pactSlots.remaining = c.pactSlots.max;
+    for (const r of c.resources)
+      if (r.recharge === 'short' || (input.rest === 'long' && r.recharge === 'long')) {
+        r.remaining = r.max;
+        r.active = false;
+      }
+    restoreItem(state, c, input.rest, die);
+    if (input.rest === 'long')
+      for (const pet of [...state.characters].filter(
+        (p) => p.summon?.parentId === c.id && p.summon.expiresOn === 'long',
+      ))
+        removeSummon(state, pet.id);
+    c.revision++;
+    audit(
+      state,
+      `${c.name}: ${input.rest === 'short' ? 'short rest' : 'long rest'} — zasoby odnowione. Świt jest osobnym zdarzeniem.`,
+      [c.id],
+    );
+    return;
+  }
+  if (input.kind === 'portent') {
+    const value = c.portents[input.index],
+      target = state.scene.tokens.find(
+        (t) => t.id === input.targetId && (person.role === 'dm' || t.visible),
+      );
+    if (!value || !target) throw new RuleError('Wybierz dostępną przepowiednię i widoczny cel.');
+    if (state.replacements.some((r) => r.targetId === target.id))
+      throw new RuleError('Ten cel ma już zadeklarowane Portent.');
+    state.replacements.push({ id: randomUUID(), sourceId: c.id, targetId: target.id, value });
+    c.portents.splice(input.index, 1);
+    c.revision++;
+    audit(state, `${c.name}: przed rzutem zadeklarowano Portent ${value} → ${target.name}.`, [
+      c.id,
+      target.id,
+    ]);
+    return;
+  }
+  if (input.kind === 'resource') {
+    const r = c.resources.find((r) => r.id === input.resourceId);
+    if (!r) throw new RuleError('Nie ma takiego zasobu.');
+    if (r.id === 'rage' && c.rage.active) {
+      consumeAction(state, c, 'bonus');
+      c.rage.active = false;
+      r.active = false;
+      c.revision++;
+      audit(state, `${c.name}: zakończono Rage.`, [c.id]);
+      return;
+    }
+    if (r.id === 'elemental-gift' && c.flight.active) {
+      c.flight.active = false;
+      r.active = false;
+      c.revision++;
+      return;
+    }
+    if (r.remaining < input.amount) throw new RuleError('Za mało użyć zasobu.');
+    if (r.id === 'rage' && c.armor.category === 'heavy')
+      throw new RuleError('Zdejmij ciężki pancerz, aby korzystać z korzyści Rage.');
+    consumeAction(state, c, r.cost);
+    r.remaining -= input.amount;
+    if (r.id === 'rage') {
+      endConcentration(state, c.id, 'zakończona przez Rage');
+      c.rage = { active: true, startedRound: state.combat.round, attacked: false, damaged: false };
+      r.active = true;
+    }
+    if (r.id === 'second-wind') {
+      const roll = die(10),
+        amount = roll + classLevel(c, 'fighter');
+      receiveHealing(state, c, amount);
+      audit(state, `${c.name}: Second Wind.`, [c.id], {
+        label: 'Second Wind',
+        dice: [roll],
+        bonus: classLevel(c, 'fighter'),
+        result: amount,
+        mode: 'normal',
+        formula: `1d10 + ${classLevel(c, 'fighter')}`,
+        groups: [
+          { label: 'Leczenie', sides: 10, dice: [roll], bonus: classLevel(c, 'fighter'), sign: 1 },
+        ],
+      });
+    }
+    if (r.id === 'action-surge') {
+      const actor = state.combat.actors.find((a) => a.id === c.id);
+      if (actor) {
+        if (actor.action) throw new RuleError('Najpierw wykorzystaj obecną akcję.');
+        actor.action = true;
+        actor.attackAction = false;
+        actor.attacks = c.attacksPerAction;
+      }
+    }
+    if (r.id === 'elemental-gift') {
+      c.flight = {
+        active: true,
+        expiresRound: state.combat.active ? state.combat.round + 100 : null,
+      };
+      r.active = true;
+    }
+    if (r.id === 'arcane-recovery') {
+      if (state.combat.active || !input.recoverySlots)
+        throw new RuleError('Wybierz odzyskiwane sloty po short rest.');
+      const cost = input.recoverySlots.reduce((n, v, i) => n + v * (i + 1), 0);
+      if (
+        cost > Math.ceil(classLevel(c, 'wizard') / 2) ||
+        !cost ||
+        input.recoverySlots.slice(5).some(Boolean)
+      )
+        throw new RuleError('Nieprawidłowe kręgi Arcane Recovery.');
+      input.recoverySlots.forEach((v, i) => {
+        if (v > c.slots[i].max - c.slots[i].remaining)
+          throw new RuleError('Odzyskiwanie przekracza maksimum slotów.');
+        c.slots[i].remaining += v;
+      });
+    }
+    if (r.id === 'superiority') {
+      const sides = classLevel(c, 'fighter') >= 18 ? 12 : classLevel(c, 'fighter') >= 10 ? 10 : 8;
+      const rolled = rollExpression(`1d${sides}`, die);
+      audit(state, `${c.name}: kość manewru — efekt rozstrzyga DM.`, [c.id], {
+        label: 'Superiority Die',
+        mode: 'normal',
+        ...rolled,
+      });
+    }
+    c.revision++;
+    state.combat.revision++;
+    audit(state, `${c.name}: ${r.name} · pozostało ${r.remaining}/${r.max}.`, [c.id]);
+    return;
+  }
+  if (input.kind === 'summon') {
+    const data = input.summon;
+    if (!data) throw new RuleError('Brak danych summona.');
+    if (
+      state.characters.length >= 50 ||
+      state.characters.filter((ch) => ch.summon?.parentId === c.id).length >= 12
+    )
+      throw new RuleError('Limit summonów lub kart.');
+    const parsed = rollExpression(data.damage, () => 1);
+    if (parsed.groups.length !== 1 || parsed.groups[0].sign !== 1 || parsed.groups[0].sides > 20)
+      throw new RuleError('Użyj jednej puli obrażeń, np. 1d6+2.');
+    const pet = blankCharacter(randomUUID(), c.ownerId, data.name);
+    pet.summon = {
+      controllerId: c.ownerId,
+      parentId: c.id,
+      initiativeMode: data.mode,
+      expiresOn: data.expiresOn,
+    };
+    pet.hp = { current: data.hp, max: data.hp, temp: 0 };
+    pet.speed = data.speed;
+    pet.armor = { ...pet.armor, base: data.ac, addDex: false, label: 'Pancerz summona' };
+    pet.className = 'Summon';
+    pet.weapons = [
+      {
+        id: 'summon-attack',
+        name: 'Atak summona',
+        ability: 'str',
+        proficient: false,
+        equipped: true,
+        attackBonus: data.attack,
+        damage: {
+          count: parsed.groups[0].dice.length,
+          sides: String(parsed.groups[0].sides) as '6',
+          bonus: parsed.bonus,
+          type: 'Fizyczne',
+        },
+        range: '5 stóp',
+      },
+    ];
+    pet.pinned = ['weapon:summon-attack'];
+    state.characters.push(pet);
+    addToken(state, pet, 'creature', c.id);
+    if (state.combat.active) {
+      const parent = state.combat.actors.find((a) => a.id === c.id);
+      if (!parent) throw new RuleError('Właściciel musi uczestniczyć w walce.');
+      const actor = {
+        ...structuredClone(parent),
+        id: pet.id,
+        initiative: data.mode === 'after-owner' ? parent.initiative : die(20),
+        action: true,
+        bonus: true,
+        reaction: true,
+        attacks: 1,
+        attackAction: false,
+        moved: 0,
+        turnStart: null,
+      };
+      const index = state.combat.actors.findIndex((a) => a.id === c.id);
+      if (data.mode === 'after-owner') state.combat.actors.splice(index + 1, 0, actor);
+      else {
+        state.combat.actors.push(actor);
+        state.combat.actors.sort((a, b) => b.initiative - a.initiative);
+      }
+      state.combat.revision++;
+    }
+    audit(state, `${c.name}: przywołano ${pet.name}.`, [c.id, pet.id]);
+    return pet.id;
+  }
+  if (input.kind === 'dismiss') {
+    const pet = state.characters.find(
+      (p) => p.id === input.targetId && p.summon?.parentId === c.id,
+    );
+    if (!pet || (person.role !== 'dm' && pet.summon?.controllerId !== person.id))
+      throw new RuleError('Nie kontrolujesz tego summona.');
+    if (state.combat.currentId === pet.id)
+      throw new RuleError('Zakończ turę summona przed jego usunięciem.');
+    removeSummon(state, pet.id);
+    audit(state, `${c.name}: odwołano ${pet.name}.`, [c.id]);
+    return;
+  }
+}

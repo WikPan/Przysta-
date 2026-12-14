@@ -1,0 +1,230 @@
+.character-workspace {
+  position: relative;
+}
+.ability-ribbon {
+  position: relative;
+  flex-shrink: 0;
+  align-self: flex-end;
+  z-index: 15;
+  margin: 6px 22px;
+}
+.ability-tab {
+  min-height: 32px;
+  border-color: #b7a0ed55;
+  color: #d3baff;
+}
+.ability-indicator {
+  width: 7px;
+  height: 7px;
+  background: #d0adff;
+  border-radius: 50%;
+}
+.ability-drawer {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  max-height: max(180px, calc(100dvh - 350px));
+  width: min(390px, calc(100vw - 120px));
+  padding: 18px;
+  overflow: auto;
+  border: 1px solid #aa91d355;
+  border-radius: 14px;
+  background: var(--panel, #20232a);
+  box-shadow: 0 16px 50px #0009;
+}
+.ability-drawer header {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.ability-drawer small,
+.ability-drawer p {
+  color: var(--muted, #aeb8c9);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.ability-drawer details {
+  border-top: 1px solid #ffffff15;
+  padding: 12px 0;
+}
+.ability-drawer summary {
+  cursor: pointer;
+  color: #cbb1f0;
+  font-size: 13px;
+}
+.ability-drawer summary svg {
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.ability-class-label {
+  display: inline-block;
+  padding: 5px 8px;
+  margin: 0 6px 10px 0;
+  background: #a984f014;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.ability-option,
+.ability-passive {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  width: 100%;
+  padding: 10px;
+  margin-top: 7px;
+  text-align: left;
+  border: 1px solid #ffffff18;
+  background: #ffffff04;
+  border-radius: 8px;
+  color: inherit;
+}
+.ability-option {
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.ability-option:hover {
+  background: #b69be018;
+}
+.ability-option[aria-pressed='true'] {
+  border-color: #bc91ed;
+  background: #9c6edc25;
+}
+.ability-option:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.equipment-load {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  background: #ffffff04;
+  border-radius: 10px;
+  margin-bottom: 18px;
+}
+.equipment-load > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.equipment-load meter {
+  width: 100%;
+  height: 9px;
+  accent-color: #84b9b0;
+}
+.equipment-load small,
+.equipment-rings small,
+.equipment-stowed p,
+.equipment-slot-grid small {
+  color: var(--muted, #aeb8c9);
+  font-size: 11px;
+}
+.overview-paperdoll {
+  align-items: stretch;
+}
+.equipment-avatar {
+  flex: 0 0 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: radial-gradient(ellipse, #9b91c021, transparent 75%);
+  color: #b5adcf;
+  border: 1px solid #ffffff12;
+  border-radius: 80px 80px 14px 14px;
+  padding: 20px;
+}
+.equipment-avatar img {
+  width: 132px;
+  height: 172px;
+  object-fit: cover;
+  border-radius: 60px 60px 12px 12px;
+}
+.equipment-avatar > span {
+  font-size: 11px;
+}
+.equipment-slot-grid > label > span {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  color: #b9c9dc;
+}
+.equipment-slot-grid .gear-active {
+  color: #9bceaf;
+}
+.equipment-rings,
+.equipment-stowed {
+  border: 1px solid #ffffff15;
+  border-radius: 10px;
+  padding: 14px;
+  margin-top: 16px;
+}
+.equipment-rings h4 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 12px;
+  color: #dcc38f;
+}
+.equipment-rings > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+}
+.equipment-rings span small {
+  display: block;
+  margin-top: 4px;
+}
+.equipment-stowed summary {
+  cursor: pointer;
+}
+.equipment-stowed label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0;
+}
+.equipment-ac {
+  margin: 14px 0;
+  font-size: 12px;
+}
+.equipment-ac summary {
+  cursor: pointer;
+  color: #9fbfd8;
+}
+.equipment-ac div {
+  padding: 5px 0;
+}
+.bonus-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 10px 0;
+}
+@media (max-width: 950px) {
+  .overview-paperdoll {
+    flex-direction: column;
+  }
+  .equipment-avatar {
+    flex-basis: auto;
+    min-height: 120px;
+    border-radius: 12px;
+  }
+  .equipment-avatar img {
+    height: 100px;
+    width: 100px;
+    border-radius: 50%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ability-option {
+    transition: none;
+  }
+}

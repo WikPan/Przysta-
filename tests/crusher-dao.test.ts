@@ -1,0 +1,192 @@
+import { describe, it, expect, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { createCampaign } from '../src/server/campaign';
+import { blankCharacter, spellLibrary } from '../src/shared/characters';
+import { progressionSchema } from '../src/shared/progression-schema';
+import { featureSchema } from '../src/shared/character-extras';
+import { combatCommand, combatCommandSchema, beginTurn } from '../src/server/combat-actions';
+import { sheetActionSchema } from '../src/server/character-actions';
+import { submitAction, resumeAutomatic } from '../src/server/action-workflow';
+import { addGenieWrath } from '../src/server/attack-riders';
+import { applyFeatDevelopment } from '../src/shared/feat-development';
+
+function fixture() {
+  const s = createCampaign(),
+    dm = s.identities[0],
+    c = blankCharacter('lira', 'lira', 'Dao'),
+    enemy = blankCharacter('kobold-1', 'dm', 'Cel');
+  c.progression = progressionSchema.parse({
+    raceId: 'human',
+    classes: [{ classId: 'warlock', level: 1, subclassId: 'genie' }],
+    feats: ['crusher'],
+    choices: { genieKind: ['dao'], 'feat:crusher': ['con'] },
+  });
+  c.spells = [structuredClone(spellLibrary.find((sp) => sp.id === 'eldritch-blast')!)];
+  enemy.hp = { current: 100, max: 100, temp: 0 };
+  s.characters = [c, enemy];
+  s.scene.tokens = s.scene.tokens.filter((t) => [c.id, enemy.id].includes(t.id));
+  Object.assign(s.scene.tokens[0], { x: 504, y: 504 });
+  Object.assign(s.scene.tokens[1], { x: 552, y: 504 });
+  s.settings.autoResolve = true;
+  s.settings.actionApproval = false;
+  combatCommand(
+    s,
+    dm,
+    combatCommandSchema.parse({
+      requestId: randomUUID(),
+      revision: s.combat.revision,
+      kind: 'start',
+      tokenIds: [c.id, enemy.id],
+    }),
+    vi.fn().mockReturnValueOnce(20).mockReturnValue(1),
+  );
+  const attack = (options: object = {}, natural = 15) => {
+    s.combat.actors.find((a) => a.id === c.id)!.action = true;
+    const input = sheetActionSchema.parse({
+      requestId: randomUUID(),
+      characterId: c.id,
+      kind: 'spell',
+      key: 'eldritch-blast',
+      slotLevel: 0,
+      mode: 'normal',
+      targeted: true,
+      targetIds: [enemy.id],
+      combatRevision: s.combat.revision,
+      genieWrath: true,
+      crusherDirection: 'east',
+      ...options,
+    });
+    submitAction(
+      s,
+      dm,
+      input,
+      () => natural,
+      () => 4,
+    );
+    return s.chat.find((e) => e.id === input.requestId)!;
+  };
+  return { s, dm, c, enemy, attack };
+}
+describe('Dao and Crusher on confirmed hits', () => {
+  it('adds typed PB once on the own turn and moves a bludgeoning hit into a selected free cell', () => {
+    const { s, c, enemy, attack } = fixture();
+    const first = attack();
+    expect(first.action!.damageTotal).toBe(6);
+    expect(first.action!.damageByType).toContainEqual({ type: 'bludgeoning', amount: 2 });
+    expect(enemy.hp.current).toBe(94);
+    expect(s.scene.tokens.find((t) => t.id === enemy.id)!.x).toBe(600);
+    const second = attack();
+    expect(second.action!.damageTotal).toBe(4);
+    expect(enemy.hp.current).toBe(90);
+    expect(s.scene.tokens.find((t) => t.id === enemy.id)!.x).toBe(600);
+    expect(c.turnUses.genieWrath).toBe('1:lira');
+    expect(c.turnUses.crusherMove).toBe('1:lira');
+  });
+  it('does not spend either optional benefit on a miss', () => {
+    const { c, attack, s } = fixture();
+    attack({}, 1);
+    expect(c.turnUses.genieWrath).toBeUndefined();
+    expect(c.turnUses.crusherMove).toBeUndefined();
+    expect(s.scene.tokens.find((t) => t.id === 'kobold-1')!.x).toBe(552);
+  });
+  it('allows declining wrath and movement and does not invent bludgeoning for force damage', () => {
+    const { c, s, enemy, attack } = fixture();
+    attack({ genieWrath: false, crusherDirection: 'none' });
+    expect(enemy.hp.current).toBe(96);
+    expect(c.turnUses.genieWrath).toBeUndefined();
+    expect(s.scene.tokens[1].x).toBe(552);
+    attack({ genieWrath: false });
+    expect(c.turnUses.crusherMove).toBeUndefined();
+  });
+  it('does not double flat wrath on a critical and preserves advantage until the source next turn', () => {
+    const { s, c, enemy, attack } = fixture();
+    attack({}, 20);
+    expect(enemy.hp.current).toBe(90);
+    expect(s.combat.effects.some((e) => e.condition === 'crusherExposed')).toBe(true);
+    const second = attack({ genieWrath: false, crusherDirection: 'none' });
+    expect(second.roll!.mode).toBe('advantage');
+    expect(s.combat.effects.some((e) => e.condition === 'crusherExposed')).toBe(true);
+    beginTurn(s, c.id, () => 10);
+    expect(s.combat.effects.some((e) => e.condition === 'crusherExposed')).toBe(false);
+  });
+  it('rejects a blocked destination without spending the movement limit', () => {
+    const { s, c, attack } = fixture();
+    s.scene.tokens.push({ ...s.scene.tokens[1], id: 'blocker', x: 600, y: 504 });
+    attack();
+    expect(c.turnUses.crusherMove).toBeUndefined();
+    expect(s.scene.tokens[1].x).toBe(552);
+    expect(s.chat.some((e) => e.text.includes('miejsce jest zajęte'))).toBe(true);
+  });
+  it('checks size and immunity before applying Crusher benefits', () => {
+    const { s, c, enemy, attack } = fixture();
+    enemy.size = 'huge';
+    attack();
+    expect(c.turnUses.crusherMove).toBeUndefined();
+    beginTurn(s, c.id, () => 10);
+    enemy.size = 'medium';
+    enemy.features = [
+      featureSchema.parse({
+        id: 'immune',
+        name: 'Odporność',
+        enabled: true,
+        description: '',
+        damageImmunities: ['bludgeoning'],
+      }),
+    ];
+    attack({}, 20);
+    expect(s.combat.effects.some((e) => e.condition === 'crusherExposed')).toBe(false);
+    expect(c.turnUses.crusherMove).toBeUndefined();
+  });
+  it('counts forced movement through Spike Growth but consumes no walking or opportunities', () => {
+    const { s, attack, enemy } = fixture();
+    s.combat.concentrations.push({
+      id: 'spikes',
+      actorId: 'lira',
+      targetIds: [],
+      label: 'Spike Growth',
+      tags: ['spike-growth'],
+      expiresRound: null,
+      area: { x: 576, y: 504, shape: 'circle', sizeFeet: 20, widthFeet: 5, angle: 0 },
+    });
+    attack();
+    expect(enemy.hp.current).toBeLessThan(94);
+    expect(enemy.hp.current).toBeGreaterThanOrEqual(86);
+    expect(s.chat.some((e) => e.roll?.label === 'Spike Growth · ruch')).toBe(true);
+    expect(s.combat.actors.find((a) => a.id === enemy.id)!.moved).toBe(0);
+    expect(s.combat.opportunities ?? []).toHaveLength(0);
+  });
+  it('does not grant wrath outside the source own turn', () => {
+    const { s, c, enemy, attack } = fixture();
+    const entry = attack({ genieWrath: false, crusherDirection: 'none' });
+    const old = entry.action!.damageTotal;
+    entry.action!.genieWrath = true;
+    s.combat.currentId = enemy.id;
+    addGenieWrath(s, entry, enemy);
+    expect(entry.action!.damageTotal).toBe(old);
+    expect(c.turnUses.genieWrath).toBeUndefined();
+  });
+  it('waits for review before using the optional damage or moving the token', () => {
+    const { s, c, attack } = fixture();
+    s.settings.reviewRolls = true;
+    const e = attack({}, 20);
+    expect(e.roll!.review!.status).toBe('pending');
+    expect(c.turnUses.genieWrath).toBeUndefined();
+    expect(c.turnUses.crusherMove).toBeUndefined();
+    e.roll!.review!.status = 'accepted';
+    resumeAutomatic(
+      s,
+      () => 10,
+      () => 4,
+    );
+    expect(c.turnUses.genieWrath).toBe('1:lira');
+    expect(s.scene.tokens[1].x).toBe(600);
+  });
+  it('applies Crusher STR/CON increase once as a guided choice', () => {
+    const { c } = fixture();
+    c.abilities.con = 15;
+    applyFeatDevelopment(c);
+    expect(c.abilities.con).toBe(16);
+    applyFeatDevelopment(c);
+    expect(c.abilities.con).toBe(16);
+  });
+});

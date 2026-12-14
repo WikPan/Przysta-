@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960">
+  <defs>
+    <pattern id="earth" width="96" height="96" patternUnits="userSpaceOnUse"><rect width="96" height="96" fill="#455048"/><path d="M8 27h4m60 33h8M35 84h5M86 9h3" stroke="#627063" stroke-width="2" opacity=".5"/><circle cx="25" cy="46" r="1.5" fill="#303d35"/></pattern>
+    <pattern id="stone" width="48" height="48" patternUnits="userSpaceOnUse"><rect width="48" height="48" fill="#777c70"/><path d="M0 0h48v48H0z" stroke="#586158" stroke-width="1.5" fill="none"/><path d="M3 3h41M3 3v40" stroke="#8c9181" stroke-width="1" opacity=".7"/><path d="m38 0-4 11 5 6" stroke="#59635a" fill="none" opacity=".5"/></pattern>
+    <pattern id="wall" width="48" height="24" patternUnits="userSpaceOnUse"><rect width="48" height="24" fill="#a2a393"/><path d="M0 0h48v24H0zM24 0v24" stroke="#70776c" stroke-width="2" fill="none"/></pattern>
+    <filter id="shadow" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="5" dy="8" stdDeviation="7" flood-color="#14221b" flood-opacity=".4"/></filter>
+    <radialGradient id="vignette"><stop offset=".45" stop-color="#14261b" stop-opacity="0"/><stop offset="1" stop-color="#14261b" stop-opacity=".5"/></radialGradient>
+    <g id="tree" filter="url(#shadow)"><path d="m0-51 27 14 19 27-6 32-31 22-35-8-23-27 8-35z" fill="#283e34" stroke="#22372e" stroke-width="3"/><path d="m0-40 22 10 14 24-9 25-26 12-29-14-7-26 16-23z" fill="#3b5140"/><path d="m-7-33 20 12 11 19-15 12-25-10-8-17z" fill="#4a6047" opacity=".7"/></g>
+    <g id="bush"><ellipse rx="25" ry="17" fill="#344b38"/><ellipse cx="-8" cy="-5" rx="15" ry="12" fill="#516249"/><ellipse cx="13" cy="1" rx="13" ry="11" fill="#445a40"/></g>
+    <g id="rubble"><path d="m-18-8 16-6 8 12-12 10-15-4z" fill="#8a8e7b" stroke="#515e50" stroke-width="2"/><path d="m9 5 14-5 10 15-21 7z" fill="#727e6a" stroke="#515e50" stroke-width="2"/></g>
+    <g id="column" filter="url(#shadow)"><rect x="-16" y="-16" width="32" height="32" rx="2" fill="#626d5e"/><circle r="14" fill="#b1b09a" stroke="#6b7565" stroke-width="3"/><circle r="8" fill="#989e87"/></g>
+  </defs>
+  <rect width="1440" height="960" fill="url(#earth)"/>
+  <path d="M-40 850c260-30 270-195 445-210S703 534 822 481s259-141 658-162" stroke="#63705a" stroke-width="115" fill="none" opacity=".45"/>
+  <path d="M-40 850c260-30 270-195 445-210S703 534 822 481s259-141 658-162" stroke="#8a8d70" stroke-width="65" fill="none" opacity=".2"/>
+  <g opacity=".7"><use href="#bush" x="160" y="320"/><use href="#bush" x="1280" y="590"/><use href="#bush" x="720" y="840"/><use href="#bush" x="1110" y="730"/><use href="#bush" x="640" y="210"/><use href="#bush" x="350" y="190"/></g>
+  <g filter="url(#shadow)">
+    <path d="M288 288h336v96h192V240h336v432H816V576H624v144H288z" fill="#28362f" stroke="#263a2d" stroke-width="38"/>
+    <path d="M288 288h336v96h192V240h336v432H816V576H624v144H288z" fill="url(#stone)" stroke="url(#wall)" stroke-width="20"/>
+    <path d="M288 432v144M432 720h96M624 432v96M816 432v96M1008 240h96" stroke="#777c70" stroke-width="25"/>
+    <path d="M834 260h302v394H834" stroke="#8b907c" stroke-width="2" opacity=".5" fill="none"/>
+    <path d="M310 310h290v386H310z" stroke="#929581" stroke-width="2" opacity=".4" fill="none"/>
+  </g>
+  <g opacity=".8"><path d="M310 436h-37m37 18h-37m37 18h-37m37 18h-37m37 18h-37m37 18h-37m37 18h-37m37 18h-37" stroke="#a0a18b" stroke-width="4"/><path d="M437 708v28m18-28v28m18-28v28m18-28v28m18-28v28m18-28v28" stroke="#a0a18b" stroke-width="4"/></g>
+  <circle cx="984" cy="336" r="55" fill="#a2a08a" stroke="#5a685b" stroke-width="6" filter="url(#shadow)"/>
+  <circle cx="984" cy="336" r="40" fill="#3b4c46" stroke="#7f8a7b" stroke-width="6"/>
+  <circle cx="984" cy="336" r="28" fill="#395856"/><path d="M966 327q17-10 35 0m-32 14q16-7 30-1" stroke="#6c8b7e" stroke-width="2" fill="none"/>
+  <use href="#column" x="864" y="288"/><use href="#column" x="1104" y="288"/><use href="#column" x="864" y="624"/><use href="#column" x="1104" y="624"/>
+  <use href="#column" x="336" y="336"/><use href="#column" x="576" y="336"/><use href="#column" x="336" y="672"/><use href="#column" x="576" y="672"/>
+  <g fill="#8c8e77" stroke="#56624f" stroke-width="3" filter="url(#shadow)"><path d="M400 320h112v48H400z"/><path d="m416 330 67 3 13 25-71-6z" fill="#737c67"/><path d="M895 572h64v38h-64z"/><path d="M1005 574h60v38h-60z"/></g>
+  <g opacity=".9"><use href="#rubble" x="300" y="425"/><use href="#rubble" x="282" y="584"/><use href="#rubble" x="630" y="435"/><use href="#rubble" x="620" y="560"/><use href="#rubble" x="830" y="528"/><use href="#rubble" x="1065" y="237"/><use href="#rubble" x="440" y="730"/><use href="#rubble" x="1144" y="566"/></g>
+  <g opacity=".7"><path d="m317 605 33-12 6 26-26 14zm750-150 26 10-6 24-32-4z" fill="#586e4c"/><path d="m680 418 44 4-11 28-39-6zm-241 215 23-8 17 26-26 9z" fill="#697b52"/></g>
+  <g><use href="#tree" x="82" y="89"/><use href="#tree" x="178" y="100"/><use href="#tree" x="283" y="68"/><use href="#tree" x="380" y="93"/><use href="#tree" x="501" y="61"/><use href="#tree" x="651" y="86"/><use href="#tree" x="761" y="58"/><use href="#tree" x="890" y="95"/><use href="#tree" x="1014" y="70"/><use href="#tree" x="1149" y="85"/><use href="#tree" x="1280" y="100"/><use href="#tree" x="1375" y="62"/>
+  <use href="#tree" x="82" y="223"/><use href="#tree" x="185" y="202"/><use href="#tree" x="72" y="389"/><use href="#tree" x="150" y="462"/><use href="#tree" x="74" y="601"/><use href="#tree" x="199" y="660"/>
+  <use href="#tree" x="1270" y="228"/><use href="#tree" x="1380" y="200"/><use href="#tree" x="1339" y="443"/><use href="#tree" x="1264" y="717"/><use href="#tree" x="1380" y="617"/><use href="#tree" x="1355" y="801"/>
+  <use href="#tree" x="100" y="916"/><use href="#tree" x="230" y="888"/><use href="#tree" x="371" y="919"/><use href="#tree" x="514" y="878"/><use href="#tree" x="645" y="935"/><use href="#tree" x="803" y="908"/><use href="#tree" x="948" y="876"/><use href="#tree" x="1085" y="919"/><use href="#tree" x="1221" y="892"/></g>
+  <g opacity=".6"><use href="#bush" x="250" y="300"/><use href="#bush" x="660" y="727"/><use href="#bush" x="1170" y="718"/><use href="#bush" x="818" y="202"/><use href="#bush" x="1230" y="478"/><use href="#bush" x="224" y="530"/></g>
+  <rect width="1440" height="960" fill="url(#vignette)"/>
+</svg>

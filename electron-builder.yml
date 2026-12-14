@@ -1,0 +1,41 @@
+appId: pl.przystan.rpg
+productName: Przystan
+copyright: Copyright © 2026 Przystan
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**/*
+  - dist/client/**/*
+  - public/compendium/**/*
+  - build/icon.ico
+  - package.json
+asar: true
+npmRebuild: false
+electronDist: node_modules/electron/dist
+win:
+  executableName: Przystan
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  artifactName: Przystan-Instalator-${version}.exe
+  oneClick: true
+  perMachine: false
+  allowElevation: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Przystań
+  uninstallDisplayName: Przystań
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+  installerLanguages: [pl_PL]
+portable:
+  # Builder 26.18: true selects a fresh $PLUGINSDIR per invocation.
+  unpackDirName: true
+  useZip: true
+  artifactName: Przystan-${version}-Przenosna.exe
+  requestExecutionLevel: user

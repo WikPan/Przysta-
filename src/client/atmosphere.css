@@ -1,0 +1,468 @@
+/* A single semantic palette shared by spells, weapons, dice and previews. */
+[data-damage='acid'],
+[data-tag='acid'],
+.damage-acid {
+  --damage-color: #b8da6b;
+}
+[data-damage='bludgeoning'],
+[data-tag='bludgeoning'],
+.damage-bludgeoning {
+  --damage-color: #d6b98d;
+}
+[data-damage='cold'],
+[data-tag='cold'],
+.damage-cold {
+  --damage-color: #83d5ef;
+}
+[data-damage='fire'],
+[data-tag='fire'],
+.damage-fire {
+  --damage-color: #f3a06b;
+}
+[data-damage='force'],
+[data-tag='force'],
+.damage-force {
+  --damage-color: #bfacff;
+}
+[data-damage='lightning'],
+[data-tag='lightning'],
+.damage-lightning {
+  --damage-color: #f0d675;
+}
+[data-damage='necrotic'],
+[data-tag='necrotic'],
+.damage-necrotic {
+  --damage-color: #af9adc;
+}
+[data-damage='piercing'],
+[data-tag='piercing'],
+.damage-piercing {
+  --damage-color: #b7c8df;
+}
+[data-damage='poison'],
+[data-tag='poison'],
+.damage-poison {
+  --damage-color: #88cf9b;
+}
+[data-damage='psychic'],
+[data-tag='psychic'],
+.damage-psychic {
+  --damage-color: #e69ec9;
+}
+[data-damage='radiant'],
+[data-tag='radiant'],
+.damage-radiant {
+  --damage-color: #f4e3a1;
+}
+[data-damage='slashing'],
+[data-tag='slashing'],
+.damage-slashing {
+  --damage-color: #e3a4a8;
+}
+[data-damage='thunder'],
+[data-tag='thunder'],
+.damage-thunder {
+  --damage-color: #a3b6ff;
+}
+[data-damage='physical'],
+[data-tag='physical'],
+.damage-physical {
+  --damage-color: #c3c6ce;
+}
+[data-tag='acid'],
+[data-tag='bludgeoning'],
+[data-tag='cold'],
+[data-tag='fire'],
+[data-tag='force'],
+[data-tag='lightning'],
+[data-tag='necrotic'],
+[data-tag='piercing'],
+[data-tag='poison'],
+[data-tag='psychic'],
+[data-tag='radiant'],
+[data-tag='slashing'],
+[data-tag='thunder'],
+[data-tag='physical'] {
+  color: var(--damage-color) !important;
+  background-color: color-mix(in srgb, var(--damage-color) 10%, transparent) !important;
+}
+
+[data-damage],
+.damage-chip,
+.roll-group[class*='damage-'] {
+  color: var(--damage-color, inherit) !important;
+}
+.damage-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--damage-color, #abb5c7) 30%, transparent);
+  background: color-mix(in srgb, var(--damage-color, #abb5c7) 9%, transparent);
+  font-size: 11px;
+  line-height: 1.3;
+}
+.damage-badge b {
+  color: inherit;
+  font-size: inherit;
+}
+.roll-damage-types,
+.weapon-damage-types,
+.damage-legend > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.roll-group[class*='damage-'] .dice-chip {
+  color: var(--damage-color) !important;
+  border-color: color-mix(in srgb, var(--damage-color) 35%, transparent);
+}
+.damage-legend,
+.rule-catalogue {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--stroke, #394557);
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.damage-legend summary,
+.rule-catalogue summary {
+  cursor: pointer;
+  color: var(--text);
+}
+.damage-legend > div {
+  margin-top: 12px;
+}
+.damage-legend p,
+.rule-catalogue p {
+  color: var(--muted, #a5b2c7);
+}
+.rule-catalogue p strong {
+  color: var(--text);
+}
+.catalogue-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 0;
+}
+.catalogue-counts span {
+  display: grid;
+  text-align: center;
+}
+.catalogue-counts b {
+  color: #b7c8f4;
+  font-size: 20px;
+}
+.session-monitor {
+  flex-shrink: 0;
+}
+.session-monitor .inspect-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #b5c5da;
+  min-height: 32px;
+  border-radius: 7px;
+}
+.session-monitor .inspect-trigger:hover {
+  color: #e5ecff;
+}
+.monitor-caption {
+  font-size: 11px;
+}
+.session-presence h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.session-presence p {
+  font-size: 12px;
+  color: #9bb9d9;
+}
+.session-presence > small {
+  display: block;
+  color: #9aa8be;
+  font-size: 10px;
+  line-height: 1.6;
+}
+.session-presence ul {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  max-height: 300px;
+  overflow-y: auto;
+}
+.session-presence li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid #ffffff0c;
+}
+.session-presence li > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.session-presence strong {
+  font-size: 12px;
+}
+.session-presence small {
+  font-size: 10px;
+  font-weight: normal;
+}
+.session-presence li > div > small {
+  display: block;
+  color: #a4b2c9;
+  margin-top: 4px;
+}
+.presence-status {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  font-size: 10px;
+}
+.presence-status > small {
+  flex-basis: 100%;
+  text-align: right;
+  color: #a4b2c9;
+}
+/* Small, nonblocking corner roll: actual die faces and total are separate. */
+.roll-animation.mini-roll {
+  display: block;
+  position: fixed;
+  top: 72px;
+  right: 18px;
+  bottom: auto;
+  left: auto;
+  transform: none;
+  width: min(310px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 12px;
+  z-index: 45;
+  background: color-mix(in srgb, var(--surface-2, #1e232c) 96%, transparent);
+  border: 1px solid #8291bd4a;
+  box-shadow: 0 8px 28px #0005;
+  border-radius: 12px;
+  pointer-events: none;
+  animation: mini-roll-enter 160ms ease-out;
+}
+.mini-roll header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #afbdd5;
+  font-size: 11px;
+}
+.mini-roll header > span {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mini-roll header > small {
+  font-size: 9px;
+  color: #94a0b7;
+}
+.mini-roll header > button {
+  pointer-events: auto;
+  flex-shrink: 0;
+  min-height: 22px;
+}
+.mini-roll .mini-roll-title {
+  font-size: 12px;
+  margin: 7px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  color: #e1e8fa;
+}
+.mini-roll .mini-roll-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0;
+}
+.mini-roll-dice {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.mini-die {
+  width: 43px;
+  height: 49px;
+  display: grid;
+  place-items: center;
+  position: relative;
+  flex-shrink: 0;
+  color: var(--damage-color, var(--die-color, #b5bfff));
+  animation: mini-die-land 480ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.mini-die svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  fill: color-mix(in srgb, currentColor 8%, transparent);
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.mini-die .die-facets {
+  opacity: 0.25;
+  fill: none;
+  stroke-width: 1;
+}
+.mini-die b {
+  position: relative;
+  font-size: 18px;
+  line-height: 1;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.mini-die small {
+  position: absolute;
+  bottom: -7px;
+  font-size: 8px;
+  color: inherit;
+  opacity: 0.8;
+}
+.mini-die.discarded {
+  opacity: 0.38;
+}
+.mini-die.discarded b {
+  text-decoration: line-through;
+}
+.extra-dice {
+  font-size: 8px;
+  line-height: 1.5;
+  color: #9aa8be;
+  padding-left: 4px;
+}
+.mini-roll-total {
+  border-left: 1px solid #ffffff17;
+  padding-left: 12px;
+  margin-left: auto;
+  text-align: center;
+  min-width: 39px;
+}
+.mini-roll-total small {
+  display: block;
+  font-size: 9px;
+  color: #9eabc2;
+}
+.mini-roll-total b {
+  display: block;
+  color: #eee5c6;
+  font-size: 28px;
+  line-height: 1.2;
+  font-weight: 600;
+}
+.mini-roll footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 17px;
+  font-size: 9px;
+  color: #9eabc2;
+}
+.mini-roll footer b {
+  color: #c5d0e8;
+  font-size: 10px;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@keyframes mini-die-land {
+  0% {
+    opacity: 0;
+    transform: translateY(-7px) rotate(-35deg) scale(0.9);
+  }
+  75% {
+    transform: translateY(1px) rotate(3deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes mini-roll-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+html:not([data-motion='off'])
+  :is(
+    .button,
+    .spell-card,
+    .action-card,
+    .library-row,
+    .sheet-tabs button,
+    .spell-choice-hint,
+    .token-row
+  ) {
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+html:not([data-motion='off']) :is(.spell-card, .action-card, .spell-choice-hint):hover {
+  box-shadow:
+    0 0 0 1px #b1bde118,
+    0 3px 12px #0002;
+}
+html:not([data-motion='off']) :is(.modal, .inspect-popover) {
+  animation: mini-roll-enter 140ms ease-out;
+}
+html[data-motion='off']
+  :is(
+    .button,
+    .spell-card,
+    .action-card,
+    .library-row,
+    .sheet-tabs button,
+    .spell-choice-hint,
+    .token-row,
+    .modal,
+    .inspect-popover
+  ) {
+  transition: none !important;
+  animation: none !important;
+}
+@media (max-width: 900px) {
+  .roll-animation.mini-roll {
+    top: 64px;
+    right: 10px;
+  }
+  .monitor-caption {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mini-roll,
+  .mini-die,
+  html
+    :is(
+      .button,
+      .spell-card,
+      .action-card,
+      .library-row,
+      .sheet-tabs button,
+      .spell-choice-hint,
+      .token-row,
+      .modal,
+      .inspect-popover
+    ) {
+    animation: none !important;
+    transition: none !important;
+  }
+}

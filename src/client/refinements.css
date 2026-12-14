@@ -1,0 +1,599 @@
+.character-builder {
+  max-width: 1280px !important;
+  width: calc(100vw - 64px) !important;
+}
+.builder-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.8fr);
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.builder-layout .builder-body {
+  min-width: 0;
+  overflow: auto;
+  padding: 26px 30px;
+}
+.builder-preview {
+  overflow: auto;
+  min-height: 0;
+  background: linear-gradient(155deg, #1e2732, #171d26);
+  border-left: 1px solid #384354;
+  padding: 24px;
+  color: #dbe4f3;
+}
+.preview-eyebrow {
+  letter-spacing: 0.15em;
+  font-size: 10px;
+  color: #8fbfb8;
+}
+.builder-preview header {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin: 20px 0;
+}
+.builder-preview h3 {
+  margin: 0;
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+.builder-preview p {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #b1c0d2;
+}
+.builder-preview header p {
+  margin: 4px 0;
+}
+.builder-preview header b {
+  font-size: 11px;
+  color: #9eb4dd;
+}
+.preview-portrait {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 64px;
+  height: 76px;
+  border: 1px solid #577487;
+  border-radius: 12px;
+  background: #293b4b;
+  color: #9ecbc5;
+}
+.preview-portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 12px;
+}
+.preview-classes {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.preview-classes > span {
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: #c5b7f4;
+  background: #8271c91c;
+  border: 1px solid #8271c94d;
+  font-size: 12px;
+}
+.preview-abilities {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 20px 0;
+}
+.preview-abilities > div {
+  display: grid;
+  text-align: center;
+  padding: 8px;
+  border: 1px solid #45516a;
+  border-radius: 9px;
+  background: #111822;
+}
+.preview-abilities small {
+  font-size: 10px;
+  color: #a6b6ce;
+}
+.preview-abilities b {
+  font-size: 22px;
+}
+.preview-abilities span {
+  font-size: 12px;
+  color: #9bccbd;
+}
+.builder-preview section {
+  border-top: 1px solid #3b48563d;
+  margin-top: 18px;
+  padding-top: 12px;
+}
+.builder-preview h4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #cedcf0;
+  margin: 6px 0 12px;
+}
+.preview-trait summary {
+  cursor: pointer;
+  color: #79c8bb;
+  font-size: 12px;
+  padding: 7px 0;
+}
+.preview-feature-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.preview-feature-list > span {
+  font-size: 11px;
+  background: #9881dd1c;
+  border: 1px solid #9881dd40;
+  border-radius: 6px;
+  padding: 6px 8px;
+  color: #d3baff;
+}
+.preview-feature-list small {
+  margin-left: 7px;
+  color: #899bb3;
+}
+.preview-validation small {
+  font-size: 10px;
+  color: #91a1b6;
+}
+.preview-validation p {
+  color: #e4b782;
+}
+.spell-sigil {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 39px;
+  height: 39px;
+  border: 1px solid color-mix(in srgb, currentColor 34%, transparent);
+  border-radius: 11px;
+  color: #b8a6ed;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+[data-tag='fire'] {
+  color: #ffac73 !important;
+  background-color: #f59b4419 !important;
+}
+[data-tag='cold'] {
+  color: #89d5f8 !important;
+  background-color: #79d5fa16 !important;
+}
+[data-tag='lightning'] {
+  color: #d8b7ff !important;
+  background-color: #bf95ff1a !important;
+}
+[data-tag='acid'],
+[data-tag='poison'] {
+  color: #b4d977 !important;
+  background-color: #b4d97715 !important;
+}
+[data-tag='radiant'] {
+  color: #f8d97e !important;
+  background-color: #f8d97e15 !important;
+}
+[data-tag='necrotic'],
+[data-tag='school-necromancy'] {
+  color: #c1a0df !important;
+  background-color: #9c65cd1a !important;
+}
+[data-tag='school-illusion'],
+[data-tag='school-enchantment'] {
+  color: #d6a0db !important;
+  background-color: #d6a0db15 !important;
+}
+[data-tag='school-abjuration'],
+[data-tag='school-divination'] {
+  color: #93c0fb !important;
+  background-color: #93c0fb15 !important;
+}
+[data-tag='school-conjuration'],
+[data-tag='school-transmutation'] {
+  color: #7ed4bb !important;
+  background-color: #7ed4bb15 !important;
+}
+[data-tag='school-evocation'] {
+  color: #efbd84 !important;
+  background-color: #efbd8415 !important;
+}
+[data-tag='cantrip'] {
+  color: #a7d6c6 !important;
+  background-color: #a7d6c615 !important;
+}
+.spell-tag[data-tag^='level-'] {
+  color: #a8bfff;
+  background-color: #a8bfff15;
+}
+.dm-decision-dock {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  width: 330px;
+  max-height: 65vh;
+  overflow: auto;
+  z-index: 45;
+  filter: drop-shadow(0 10px 24px #0008);
+}
+.dm-decision-dock:empty {
+  display: none;
+}
+.dm-decision-dock .action-inbox {
+  background: #202a38;
+  border: 1px solid #6580a5;
+  border-radius: 12px;
+}
+.action-inbox details summary {
+  font-size: 11px;
+  color: #a1b6ce;
+  cursor: pointer;
+  margin: 8px 0;
+}
+.action-inbox details input,
+.action-inbox details select {
+  width: 100%;
+  margin: 5px 0;
+}
+.sidebar-tabs {
+  flex-wrap: wrap;
+}
+.side-library {
+  overflow: auto;
+  min-height: 0;
+  padding: 16px;
+}
+.side-library .creature-palette {
+  position: static;
+  width: auto;
+  max-height: none;
+  box-shadow: none;
+  border: 0;
+  padding: 0;
+}
+.side-library .creature-palette-list {
+  max-height: none;
+}
+.side-library .map-template {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  margin: 10px 0;
+  border: 1px solid #3a4b60;
+  border-radius: 8px;
+  background: #212a36;
+  color: #c9d6e8;
+  text-align: left;
+}
+.side-library .map-template img {
+  width: 65px;
+  height: 45px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+@media (max-width: 1000px) {
+  .builder-layout {
+    grid-template-columns: minmax(0, 1fr) 280px;
+  }
+  .builder-layout .builder-body {
+    padding: 18px;
+  }
+  .builder-preview {
+    padding: 16px;
+  }
+}
+@media (max-width: 760px) {
+  .character-builder {
+    width: calc(100vw - 16px) !important;
+  }
+  .builder-layout {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .builder-layout .builder-body {
+    overflow: visible;
+  }
+  .builder-preview {
+    overflow: visible;
+    border-left: 0;
+    border-top: 1px solid #384354;
+  }
+  .dm-decision-dock {
+    right: 12px;
+    width: 290px;
+  }
+}
+
+/* Compact traits and spell information share an accessible hover/focus surface. */
+.preview-ancestry {
+  gap: 8px;
+}
+.preview-ancestry > .ancestry-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--trait-accent) 40%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--trait-accent) 9%, transparent);
+  color: var(--trait-accent, #82cfbf);
+  line-height: 1.35;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+.preview-ancestry > .ancestry-chip:hover,
+.preview-ancestry > .ancestry-chip:focus-within {
+  background: color-mix(in srgb, var(--trait-accent) 17%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--trait-accent) 13%, transparent);
+}
+.trait-mind {
+  --trait-accent: #e9c277;
+}
+.trait-fey {
+  --trait-accent: #d5a5ee;
+}
+.trait-senses {
+  --trait-accent: #8fbded;
+}
+.trait-resilience {
+  --trait-accent: #a6d58a;
+}
+.trait-nature {
+  --trait-accent: #83cdbb;
+}
+.trait-automation {
+  border-top: 1px solid #72879b40;
+  padding-top: 9px;
+  color: #99cfbc !important;
+}
+.inspect-popover {
+  background: linear-gradient(145deg, #222c3b, #19212d);
+  border-color: #68819a70;
+  max-height: min(420px, calc(100dvh - 16px));
+  animation: info-appear 0.14s ease-out;
+  overscroll-behavior: contain;
+}
+.inspect-popover.spell-popover {
+  width: 360px;
+}
+.spell-preview-table {
+  margin: 12px 0;
+  border: 1px solid #6c849a40;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.spell-preview-table > div {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 10px;
+  padding: 7px 9px;
+  border-bottom: 1px solid #6c849a25;
+}
+.spell-preview-table > div:last-child {
+  border-bottom: 0;
+}
+.spell-preview-table dt {
+  color: #8eabc4;
+  font-size: 10px;
+}
+.spell-preview-table dd {
+  margin: 0;
+  color: #e0e7f3;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.spell-preview-description {
+  font-size: 11px !important;
+  line-height: 1.75;
+  color: #c0ccda !important;
+}
+.spell-preview-content > small {
+  font-size: 10px;
+  color: #b9a2d4;
+}
+.spell-title-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  cursor: help;
+}
+.spell-title-hint > div {
+  min-width: 0;
+}
+.spell-card,
+.library-browser > aside > button,
+.spell-choice-grid > label {
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+.spell-card:hover {
+  border-color: #7d9bb960;
+  box-shadow: 0 4px 18px #00000022;
+  background-color: #252b35;
+}
+.spell-card:hover .spell-sigil {
+  box-shadow: 0 0 14px color-mix(in srgb, currentColor 13%, transparent);
+}
+.library-browser > aside > button:hover,
+.spell-choice-grid > label:hover {
+  border-color: #7d9bb970;
+  background-color: #27313c;
+}
+.spell-choice-grid > label:focus-within {
+  outline: 2px solid #9bb9e7;
+  outline-offset: 1px;
+}
+.spell-preview-table [data-damage='fire'] {
+  color: #ffb380;
+}
+.spell-preview-table [data-damage='cold'] {
+  color: #9edbf3;
+}
+.spell-preview-table [data-damage='necrotic'] {
+  color: #c3a7e5;
+}
+@keyframes info-appear {
+  from {
+    opacity: 0;
+    translate: 0 3px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .inspect-popover {
+    animation: none;
+  }
+  .spell-card,
+  .spell-sigil,
+  .spell-choice-grid > label,
+  .library-browser > aside > button,
+  .ancestry-chip .inspect-trigger {
+    transition: none !important;
+  }
+}
+
+.spell-tag[data-tag='concentration'] {
+  color: #8bd9cf;
+  background: #8bd9cf17;
+}
+.spell-tag[data-tag='ritual'] {
+  color: #e1c28a;
+  background: #e1c28a17;
+}
+.spell-tag[data-tag='summon'] {
+  color: #a6d7a1;
+  background: #a6d7a117;
+}
+[data-tag='psychic'] {
+  color: #eda8d3 !important;
+  background-color: #eda8d315 !important;
+}
+[data-tag='thunder'] {
+  color: #beb9f5 !important;
+  background-color: #beb9f515 !important;
+}
+
+.player-management {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.player-add {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.player-add label {
+  flex: 1;
+  display: grid;
+  gap: 6px;
+  min-width: 160px;
+  color: #b6c2d5;
+}
+.player-management .text-field {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.player-add > input {
+  flex: 1;
+  min-width: 150px !important;
+}
+.player-management .invite-list {
+  display: grid;
+  gap: 12px;
+}
+.player-management .invite-card {
+  padding: 16px;
+  border: 1px solid #394557;
+  border-radius: 12px;
+  min-width: 0;
+}
+.player-management .invite-top {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.player-identity {
+  flex: 1;
+  min-width: 110px;
+}
+.player-identity strong,
+.player-identity span {
+  display: block;
+}
+.player-identity span {
+  color: #a4b5c8;
+  font-size: 12px;
+  margin-top: 4px;
+}
+.player-management .invite-card > input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin-top: 12px;
+}
+.player-access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.player-management .is-revoked {
+  border-color: #775449;
+}
+.player-management .is-revoked .player-identity span {
+  color: #e1aa8d;
+}
+.player-confirm {
+  padding: 12px;
+  margin-top: 10px;
+  background: #deb06510;
+  border: 1px solid #deb06544;
+  border-radius: 8px;
+}
+.player-confirm p {
+  margin: 0 0 10px;
+  line-height: 1.5;
+}
+.player-confirm button {
+  margin: 4px;
+}
+.player-assignments {
+  border-top: 1px solid #394557;
+  padding-top: 12px;
+}
+.player-assignment {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) minmax(140px, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0;
+}
+.player-empty {
+  padding: 16px;
+  border: 1px dashed #53627a;
+  border-radius: 10px;
+  color: #a4b5c8;
+}

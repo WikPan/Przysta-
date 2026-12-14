@@ -1,0 +1,80 @@
+export const backgrounds = [
+  {
+    id: 'acolyte',
+    name: 'Acolyte',
+    skills: ['insight', 'religion'],
+    description: 'Akolita: wiedza religijna, opieka wspólnoty i języki.',
+  },
+  {
+    id: 'charlatan',
+    name: 'Charlatan',
+    skills: ['deception', 'sleightOfHand'],
+    description: 'Oszust: fałszywa tożsamość, przebrania i fałszowanie.',
+  },
+  {
+    id: 'criminal',
+    name: 'Criminal',
+    skills: ['deception', 'stealth'],
+    description: 'Przestępca / szpieg: kontakty w półświatku i narzędzia.',
+  },
+  {
+    id: 'entertainer',
+    name: 'Entertainer',
+    skills: ['acrobatics', 'performance'],
+    description: 'Artysta: występy i kontakty w miejscach rozrywki.',
+  },
+  {
+    id: 'folk-hero',
+    name: 'Folk Hero',
+    skills: ['animalHandling', 'survival'],
+    description: 'Ludowy bohater: wsparcie zwykłych ludzi i rzemiosło.',
+  },
+  {
+    id: 'guild-artisan',
+    name: 'Guild Artisan',
+    skills: ['insight', 'persuasion'],
+    description: 'Rzemieślnik gildii: fach, członkostwo i kontakty.',
+  },
+  {
+    id: 'hermit',
+    name: 'Hermit',
+    skills: ['medicine', 'religion'],
+    description: 'Pustelnik: odkrycie, zioła i życie w odosobnieniu.',
+  },
+  {
+    id: 'noble',
+    name: 'Noble',
+    skills: ['history', 'persuasion'],
+    description: 'Szlachcic: pozycja społeczna, kontakty i etykieta.',
+  },
+  {
+    id: 'outlander',
+    name: 'Outlander',
+    skills: ['athletics', 'survival'],
+    description: 'Wędrowiec: znajomość dziczy, podróży i tropienia.',
+  },
+  {
+    id: 'sage',
+    name: 'Sage',
+    skills: ['arcana', 'history'],
+    description: 'Mędrzec: badania, biblioteki i znajomość źródeł.',
+  },
+  {
+    id: 'sailor',
+    name: 'Sailor',
+    skills: ['athletics', 'perception'],
+    description: 'Żeglarz / pirat: statki, nawigacja i kontakty portowe.',
+  },
+  {
+    id: 'soldier',
+    name: 'Soldier',
+    skills: ['athletics', 'intimidation'],
+    description: 'Żołnierz: stopień, doświadczenie wojskowe i wyszkolenie.',
+  },
+  {
+    id: 'urchin',
+    name: 'Urchin',
+    skills: ['sleightOfHand', 'stealth'],
+    description: 'Dziecko ulicy: znajomość miasta, skradanie i przetrwanie.',
+  },
+];

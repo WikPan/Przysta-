@@ -1,0 +1,66 @@
+import type { Campaign, ChatEntry } from '../shared/model.js';
+import { modifier, proficiency, type Character } from '../shared/characters.js';
+import { classLevel } from '../shared/rule-packs.js';
+import { addCheck, combatLog, resolveCheck } from './combat-rules.js';
+import { RuleError } from './errors.js';
+export const attackManeuvers = [
+  'Precision Attack',
+  'Trip Attack',
+  'Menacing Attack',
+  'Disarming Attack',
+  'Pushing Attack',
+] as const;
+export function maneuverDie(c: Character, name: string, die: (s: number) => number) {
+  const pool = c.resources.find((r) => r.id === 'superiority'),
+    level = classLevel(c, 'fighter');
+  if (!pool?.remaining || !pool.selections.includes(name))
+    throw new RuleError('Manewr nie jest wybrany lub brakuje Superiority Dice.');
+  pool.remaining--;
+  c.revision++;
+  return {
+    sides: level >= 18 ? ('12' as const) : level >= 10 ? ('10' as const) : ('8' as const),
+    roll: () => die(level >= 18 ? 12 : level >= 10 ? 10 : 8),
+  };
+}
+export function maneuverRider(
+  state: Campaign,
+  action: NonNullable<ChatEntry['action']>,
+  target: Character,
+  d20: () => number,
+) {
+  const c = state.characters.find((c) => c.id === action.characterId),
+    name = action.maneuver;
+  if (
+    !c ||
+    !name ||
+    !attackManeuvers.includes(name as (typeof attackManeuvers)[number]) ||
+    name === 'Precision Attack' ||
+    !target.hp.current
+  )
+    return;
+  const dc = 8 + proficiency(c) + Math.max(modifier(c.abilities.str), modifier(c.abilities.dex));
+  const large = ['tiny', 'small', 'medium', 'large'].includes(target.size);
+  if (['Trip Attack', 'Pushing Attack'].includes(name) && !large) {
+    combatLog(state, `${name}: cel jest za duży na dodatkowy efekt.`, [c.id, target.id]);
+    return;
+  }
+  const check = addCheck(state, {
+    actorId: target.id,
+    kind: 'save',
+    ability: name === 'Menacing Attack' ? 'wis' : 'str',
+    dc,
+    label: name,
+    entryId: null,
+    effectId: null,
+    concentrationId: null,
+    maneuverSourceId: c.id,
+  });
+  resolveCheck(
+    state,
+    { id: c.ownerId, role: 'dm', name: 'System', credential: '' },
+    check.id,
+    'normal',
+    'roll',
+    d20,
+  );
+}
