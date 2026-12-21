@@ -2,6 +2,11 @@ import { schoolKey, spellSchools } from './spell-schools.js';
 import type { Spell } from './characters.js';
 import { damageKey } from './progression-schema.js';
 export const spellTagNames: Record<string, string> = {
+  'mind-reading': 'Odczyt myśli',
+  'lie-detection': 'Wykrywanie kłamstwa',
+  'alignment-detection': 'Odczyt charakteru',
+  'creature-type-detection': 'Odczyt typu istoty',
+  telepathy: 'Telepatia',
   cantrip: 'Sztuczka',
   ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`level-${i + 1}`, `Krąg ${i + 1}`])),
   ...Object.fromEntries(spellSchools.map(([key, , pl]) => [`school-${key}`, pl])),

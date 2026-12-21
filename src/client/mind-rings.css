@@ -1,0 +1,20 @@
+.inventory-item:has(> .mind-ring-controls) {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.inventory-item:has(> .mind-ring-controls) > div:first-child {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.inventory-item > .mind-ring-controls {
+  flex: 1 1 100%;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #aa91d333;
+  border-radius: 8px;
+  background: #aa91d308;
+}
+.mind-ring-controls summary {cursor: pointer; color: #d3baff;}
+.mind-ring-controls p {line-height: 1.55; margin: 12px 0;}
+.mind-ring-controls label {display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0;}
+.mind-ring-controls :is(select,button) {max-width: 100%; min-width: 0; white-space: normal;}

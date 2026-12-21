@@ -1,3 +1,4 @@
+import { conditionSuppressed } from '../shared/character-extras.js';
 import { spendGear } from '../shared/equipment.js';
 import { abilityScore } from '../shared/character-extras.js';
 import { maneuverDie } from './maneuvers.js';
@@ -162,6 +163,7 @@ export function specialAction(
         state.combat.effects.some(
           (e) =>
             e.actorId === c.id &&
+            !conditionSuppressed(c, e) &&
             [
               'incapacitated',
               'paralyzed',

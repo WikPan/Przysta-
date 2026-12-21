@@ -1,3 +1,4 @@
+import {syncMindRings} from './mind-rings.js';
 import { featureSchema } from '../shared/character-extras.js';
 import { damageTypes } from '../shared/progression-schema.js';
 import { beastForms } from '../shared/beast-forms.js';
@@ -16,6 +17,7 @@ export function syncPersistentZones(state: Campaign) {
 }
 export function syncEffectState(state: Campaign) {
   syncPersistentZones(state);
+  syncMindRings(state);
   for (const c of state.characters) {
     const resist = damageTypes.filter((t) =>
       state.combat.effects.some(

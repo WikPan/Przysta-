@@ -1,3 +1,4 @@
+import { effectiveFeatures, conditionSuppressed } from '../shared/character-extras.js';
 import { abilityScore } from '../shared/character-extras.js';
 import { offerOpportunity } from './opportunity.js';
 import { revertShape } from './wild-shape.js';
@@ -56,7 +57,13 @@ export function characterAccess(state: Campaign, person: Identity, id: string) {
 }
 export function isIncapacitated(state: Campaign, id: string) {
   return state.combat.effects.some(
-    (e) => e.actorId === id && disabledConditions.includes(e.condition),
+    (e) =>
+      e.actorId === id &&
+      disabledConditions.includes(e.condition) &&
+      !conditionSuppressed(
+        state.characters.find((c) => c.id === id),
+        e,
+      ),
   );
 }
 export function endConcentration(state: Campaign, id: string, reason = 'zakończona') {
@@ -151,13 +158,17 @@ export function resolveCheck(
   );
   const advantage =
       advantageReason(c, check.condition) ??
-      (check.ability === 'dex' && hasEffect(state.combat, c.id, 'haste') ? 'Haste' : null) ??
+      (check.ability === 'dex' && hasEffect(state.combat, c.id, 'haste', c) ? 'Haste' : null) ??
       (magicAdv
         ? magicAdv
         : check.kind === 'concentration' && c.progression?.feats.includes('war-caster')
           ? 'War Caster'
           : null),
-    immunity = immunityReason(c, check.condition);
+    immunity = immunityReason(
+      c,
+      check.condition,
+      check.spell || check.magical ? ['spell-effect'] : [],
+    );
   if (
     immunity &&
     (check.kind === 'condition' || (source && source.parts.every((p) => !p.count && !p.bonus)))
@@ -180,21 +191,22 @@ export function resolveCheck(
   const hasAdv =
     mode === 'advantage' ||
     !!advantage ||
-    (check.ability === 'str' && hasEffect(state.combat, c.id, 'enlarged')) ||
+    (check.ability === 'str' && hasEffect(state.combat, c.id, 'enlarged', c)) ||
     (check.ability === 'dex' &&
-      hasEffect(state.combat, c.id, 'dodging') &&
+      hasEffect(state.combat, c.id, 'dodging', c) &&
       !isIncapacitated(state, c.id));
   const hasDis =
     mode === 'disadvantage' ||
     !!check.disadvantage ||
-    (check.ability === 'str' && hasEffect(state.combat, c.id, 'reduced')) ||
-    (check.ability === 'dex' && hasEffect(state.combat, c.id, 'restrained'));
+    (check.ability === 'str' && hasEffect(state.combat, c.id, 'reduced', c)) ||
+    (check.ability === 'dex' && hasEffect(state.combat, c.id, 'restrained', c));
   mode = hasAdv === hasDis ? 'normal' : hasAdv ? 'advantage' : 'disadvantage';
   if (
     ['str', 'dex'].includes(check.ability) &&
     state.combat.effects.some(
       (e) =>
         e.actorId === c.id &&
+        !conditionSuppressed(c, e) &&
         ['paralyzed', 'stunned', 'unconscious', 'petrified'].includes(e.condition),
     )
   ) {
@@ -207,7 +219,7 @@ export function resolveCheck(
     state.combat.revision++;
     return;
   }
-  const bless = hasEffect(state.combat, c.id, 'blessed') ? randomInt(1, 5) : 0;
+  const bless = hasEffect(state.combat, c.id, 'blessed', c) ? randomInt(1, 5) : 0;
   const cover =
     check.ability === 'dex' && source?.sourceId !== 'sacred-flame'
       ? (state.chat.find((e) => e.id === check.entryId)?.action?.coverBonus ?? 0)
@@ -387,7 +399,7 @@ export function receiveDamage(
   state.combat.revision++;
 }
 export function receiveHealing(state: Campaign, c: Character, amount: number) {
-  if (hasEffect(state.combat, c.id, 'healingBlocked')) {
+  if (hasEffect(state.combat, c.id, 'healingBlocked', c)) {
     combatLog(state, `${c.name}: Chill Touch blokuje odzyskanie HP.`, [c.id]);
     return;
   }
@@ -416,7 +428,7 @@ export function consumeAction(
   spell?: Spell,
   attackCount?: number,
 ) {
-  if (cost === 'reaction' && hasEffect(state.combat, c.id, 'shocked'))
+  if (cost === 'reaction' && hasEffect(state.combat, c.id, 'shocked', c))
     throw new RuleError('Shocking Grasp blokuje reakcje do początku następnej tury rzucającego.');
   if (c.familiar?.dismissed) throw new RuleError('Schowany familiar nie może wykonywać akcji.');
   if (!state.combat.active) return;
@@ -428,7 +440,7 @@ export function consumeAction(
     c.hp.current === 0 ||
     c.lifeState === 'dead' ||
     isIncapacitated(state, c.id) ||
-    hasEffect(state.combat, c.id, 'lethargy')
+    hasEffect(state.combat, c.id, 'lethargy', c)
   )
     throw new RuleError('Jednostka jest niezdolna do działania.');
   if (cost !== 'reaction' && cost !== 'free' && state.combat.pendingMovement)
@@ -522,7 +534,10 @@ export function movementAllowed(state: Campaign, id: string) {
     c.hp.current === 0 ||
     isIncapacitated(state, id) ||
     state.combat.effects.some(
-      (e) => e.actorId === id && ['grappled', 'restrained', 'lethargy'].includes(e.condition),
+      (e) =>
+        e.actorId === id &&
+        ['grappled', 'restrained', 'lethargy'].includes(e.condition) &&
+        !conditionSuppressed(c, e),
     )
   )
     throw new RuleError('Stan jednostki uniemożliwia ruch.');
@@ -552,7 +567,14 @@ export function spendMovement(
   if (!c || !actor) throw new RuleError('Brak jednostki.');
   const airborne =
     c.flight.active || !!state.scene.tokens.find((t) => t.id === id)?.naturalFlight || !!c.jumpMode;
-  const trace = movementTrace(state.scene, state.combat, from, to, airborne);
+  const trace = movementTrace(
+    state.scene,
+    state.combat,
+    from,
+    to,
+    airborne,
+    effectiveFeatures(c).some((f) => f.freeAction),
+  );
   if (actor.moved + trace.cost > movementBudget(c, state.combat) + 0.01)
     throw new RuleError('Za mało ruchu w tej turze (uwzględniono trudny teren).');
   actor.moved += trace.cost;
@@ -697,7 +719,9 @@ export function addCondition(
 ) {
   if (state.combat.effects.length >= 150) throw new RuleError('Limit 150 aktywnych stanów.');
   const c = state.characters.find((c) => c.id === id),
-    immunity = c ? immunityReason(c, condition, tags) : null;
+    immunity = c
+      ? immunityReason(c, condition, [...tags, ...(concentrationId ? ['spell-effect'] : [])])
+      : null;
   if (immunity) {
     combatLog(state, `${c!.name}: nie można nałożyć stanu — ${immunity}.`, [id]);
     return false;

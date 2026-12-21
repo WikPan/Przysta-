@@ -1,3 +1,5 @@
+import { mentalKinds, mentalWardReason } from '../shared/mind-ward.js';
+import { syncMindRings } from './mind-rings.js';
 import { ancestryKey } from '../shared/character-extras.js';
 import { abilityScore, effectiveFeatures } from '../shared/character-extras.js';
 import { beastForms } from '../shared/beast-forms.js';
@@ -50,6 +52,7 @@ export const manageSchema = z.object({
     'calling',
     'experience',
     'wildShape',
+    'mindRing',
     'time',
     'build',
     'advance',
@@ -63,6 +66,10 @@ export const manageSchema = z.object({
     'settings',
     'import',
   ]),
+  ringMode: z.enum(['invisible', 'consent', 'depart', 'probe']).default('consent'),
+  itemId: z.string().max(80).default(''),
+  mentalKind: z.enum(mentalKinds).default('telepathy'),
+  allowed: z.boolean().default(false),
   characterId: z.string().max(80).default(''),
   revision: z.number().int().nonnegative().optional(),
   name: z.string().trim().max(60).default(''),
@@ -446,7 +453,73 @@ export function manageCharacter(
     audit(state, `${c.name}: zaimportowano lokalną kartę.`, [c.id]);
     return c.id;
   }
-  const c = ownCharacter(state, person, input.characterId);
+  const soulWearer =
+    input.kind === 'mindRing' && input.ringMode === 'depart'
+      ? state.characters.find(
+          (w) =>
+            w.id === input.characterId &&
+            w.inventory.some(
+              (i) => i.id === input.itemId && i.mindState?.soul?.ownerId === person.id,
+            ),
+        )
+      : undefined;
+  const c = soulWearer ?? ownCharacter(state, person, input.characterId);
+  if (input.kind === 'mindRing') {
+    if (input.ringMode === 'probe') requireDM(person);
+    const item = c.inventory.find(
+      (i) => i.id === input.itemId && i.features.some((f) => f.enabled && f.mindShielding),
+    );
+    if (!item) throw new RuleError('Brak pierścienia osłony umysłu.');
+    item.mindState ??= {
+      invisible: false,
+      allowedSenders: [],
+      soul: null,
+      releasedSoulId: '',
+      lastLivingWearer: '',
+    };
+    if (input.ringMode === 'depart') {
+      if (person.role !== 'dm' && item.mindState.soul?.ownerId !== person.id)
+        throw new RuleError('Tylko właściciel duszy lub MG może wybrać odejście.');
+      item.mindState.releasedSoulId = item.mindState.soul?.actorId ?? '';
+      item.mindState.soul = null;
+    } else {
+      if (!itemActive(item) || c.lifeState === 'dead' || c.wildShape)
+        throw new RuleError('Wyposaż i dostrój pierścień.');
+      if (input.ringMode === 'invisible') {
+        consumeAction(state, c, 'action');
+        item.mindState.invisible = !item.mindState.invisible;
+      }
+      if (input.ringMode === 'consent') {
+        if (!state.characters.some((t) => t.id === input.targetId))
+          throw new RuleError('Nie ma takiej jednostki.');
+        item.mindState.allowedSenders = item.mindState.allowedSenders.filter(
+          (id) => id !== input.targetId,
+        );
+        if (input.allowed) {
+          if (item.mindState.allowedSenders.length >= 100)
+            throw new RuleError('Limit zgód na telepatię.');
+          item.mindState.allowedSenders.push(input.targetId);
+        }
+      }
+      if (input.ringMode === 'probe') {
+        requireDM(person);
+        const reason = mentalWardReason(c, input.mentalKind, input.targetId);
+        audit(
+          state,
+          c.name +
+            ' · ' +
+            input.mentalKind +
+            ' · ' +
+            (reason ?? 'Ochrona nie blokuje tej interakcji'),
+          [c.id],
+        );
+      }
+    }
+    c.revision++;
+    syncMindRings(state);
+    return c.id;
+  }
+
   if (input.revision !== undefined && c.revision !== input.revision)
     throw new RuleError('Karta zmieniła się. Spróbuj ponownie.');
   if (input.kind === 'breakCurse') {

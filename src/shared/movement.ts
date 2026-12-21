@@ -25,6 +25,7 @@ export function movementTrace(
   from: Point,
   to: Point,
   flying = false,
+  ignoreDifficultTerrain = false,
 ) {
   const distance = feetDistance(
       from,
@@ -49,5 +50,5 @@ export function movementTrace(
     covered += Math.max(0, hi - Math.max(lastEnd, lo));
     lastEnd = Math.max(lastEnd, hi);
   }
-  return { distance, cost: distance * (1 + covered), zones };
+  return { distance, cost: distance * (1 + (ignoreDifficultTerrain ? 0 : covered)), zones };
 }

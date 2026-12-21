@@ -138,6 +138,8 @@ const defenses: Record<string, string> = {
   damageVulnerabilities: 'Podatność',
   immuneConditions: 'Ochrona przed stanem',
   advantageConditions: 'Przewaga na stan',
+  freeAction: 'Swoboda ruchu',
+  mindShielding: 'Osłona umysłu',
   magicResistance: 'Przewaga na magię',
   criticalProtection: 'Ochrona przed krytykiem',
   magicMissileImmunity: 'Blokowanie Magic Missile',
@@ -470,6 +472,8 @@ export function WeaponForge({
       const key = k === 'resist' ? 'damageResistances' : v;
       const name = senses[key] ?? defenses[key];
       const value = [
+        'freeAction',
+        'mindShielding',
         'magicResistance',
         'criticalProtection',
         'magicMissileImmunity',

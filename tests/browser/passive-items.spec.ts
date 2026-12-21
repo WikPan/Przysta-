@@ -11,6 +11,8 @@ test('creates reusable passive protection blocks in the forge and saves them', a
   await button('Amulet').click();
   await button('Ochrona').click();
   for (const name of [
+    'Swoboda ruchu',
+    'Osłona umysłu',
     'Blokowanie Magic Missile',
     'Stabilizacja na początku tury',
     'Podwójne leczenie kością wytrzymałości',

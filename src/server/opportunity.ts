@@ -1,3 +1,4 @@
+import { conditionSuppressed } from '../shared/character-extras.js';
 import { polearmKind, polearmEntry } from '../shared/polearm.js';
 import { applyMovementZones } from './combat-rules.js';
 import { randomUUID } from 'node:crypto';
@@ -115,6 +116,7 @@ export function finishOpportunityMovement(state: Campaign) {
     !state.combat.effects.some(
       (e) =>
         e.actorId === c.id &&
+        !conditionSuppressed(c, e) &&
         ['grappled', 'restrained', 'unconscious', 'paralyzed', 'stunned'].includes(e.condition),
     )
   ) {

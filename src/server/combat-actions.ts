@@ -1,4 +1,8 @@
-import { abilityScore, effectiveFeatures } from '../shared/character-extras.js';
+import {
+  abilityScore,
+  effectiveFeatures,
+  conditionSuppressed,
+} from '../shared/character-extras.js';
 import { syncEquipment } from '../shared/equipment.js';
 import { advanceItemSummons } from './entity-lifecycle.js';
 import { itemPools } from '../shared/magic-items.js';
@@ -725,6 +729,7 @@ export function combatCommand(
               !combat.effects.some(
                 (e) =>
                   e.actorId === c.id &&
+                  !conditionSuppressed(c, e) &&
                   ['incapacitated', 'paralyzed', 'stunned', 'unconscious', 'petrified'].includes(
                     e.condition,
                   ),
@@ -957,15 +962,18 @@ export function combatCommand(
             action.characterId,
             null,
             1,
+            null,
+            10,
+            'end',
+            ['spell-effect'],
           );
       } else if (action.effect === 'healing') {
         receiveHealing(state, c, amount);
       }
-      const blocked = immunityReason(
-        c,
-        action.condition as Condition | null,
-        action.effectTags ?? [],
-      );
+      const blocked = immunityReason(c, action.condition as Condition | null, [
+        ...(action.effectTags ?? []),
+        ...(action.sourceType === 'spell' || action.magical ? ['magical'] : []),
+      ]);
       if (blocked)
         combatLog(state, `${c.name}: stan / efekt ${action.label} zablokowany — ${blocked}.`, [
           action.characterId,

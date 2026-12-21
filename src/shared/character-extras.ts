@@ -48,6 +48,8 @@ export const featureSchema = z.object({
   damageImmunities: z.array(z.enum(damageTypes)).max(13).optional(),
   damageVulnerabilities: z.array(z.enum(damageTypes)).max(13).optional(),
   criticalProtection: z.boolean().optional(),
+  freeAction: z.boolean().optional(),
+  mindShielding: z.boolean().optional(),
   magicMissileImmunity: z.boolean().optional(),
   stabilizeDying: z.boolean().optional(),
   doubleHitDieHealing: z.boolean().optional(),
@@ -125,6 +127,22 @@ export const curseSchema = z.object({
   note: z.string().max(200),
 });
 export const inventoryItemSchema = z.object({
+  mindState: z
+    .object({
+      invisible: z.boolean().default(false),
+      releasedSoulId: z.string().max(80).default(''),
+      lastLivingWearer: z.string().max(80).default(''),
+      allowedSenders: z.array(z.string().max(80)).max(100).default([]),
+      soul: z
+        .object({
+          actorId: z.string().max(80),
+          ownerId: z.string().max(80),
+          name: z.string().max(80),
+        })
+        .nullable()
+        .default(null),
+    })
+    .optional(),
   tier: z.enum(tiers).optional(),
   impact: impactSchema.optional(),
   reflectPercent: z.number().int().min(0).max(100).optional(),
@@ -591,6 +609,22 @@ export function immunityReason(c: Character, condition: Condition | null, tags: 
         (tags.includes('magical-sleep') && f.immuneConditions.includes('charmed')),
     );
   if (blocked) return blocked.name;
+  const magical = tags.some((t) => ['spell-effect', 'magical'].includes(t));
+  if (magical && condition && ['slowed', 'restrained', 'paralyzed'].includes(condition)) {
+    const ward = features.find((f) => f.freeAction);
+    if (ward) return ward.name;
+  }
+  if (
+    magical &&
+    tags.some((t) =>
+      ['mind-reading', 'lie-detection', 'alignment-detection', 'creature-type-detection'].includes(
+        t,
+      ),
+    )
+  ) {
+    const ward = features.find((f) => f.mindShielding);
+    if (ward) return ward.name;
+  }
   if (tags.includes('magical-sleep') && c.creatureType === 'undead') return 'Nieumarły';
   return null;
 }
@@ -667,4 +701,17 @@ export function armorParts(c: Character) {
     { label: 'Inne (karta)', value: c.armor.bonus },
     ...matchingBonuses(c, 'ac').map((b) => ({ label: `${b.label} · ${b.source}`, value: b.value })),
   ].filter((p, i) => i === 0 || p.value !== 0);
+}
+
+/** Suppress existing magical restraints without deleting the underlying effect. */
+export function conditionSuppressed(
+  c: Character | undefined,
+  e: { condition: string; tags: string[] },
+) {
+  return (
+    !!c &&
+    ['slowed', 'restrained', 'paralyzed'].includes(e.condition) &&
+    e.tags.some((t) => ['spell-effect', 'magical'].includes(t)) &&
+    effectiveFeatures(c).some((f) => f.freeAction)
+  );
 }

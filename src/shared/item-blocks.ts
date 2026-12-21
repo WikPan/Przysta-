@@ -73,6 +73,8 @@ export function blockTags(i: InventoryItem, w?: Weapon) {
     if (f.stabilizeDying) tags.add('stabilize-dying');
     if (f.doubleHitDieHealing) tags.add('double-hit-die-healing');
     if (f.criticalProtection) tags.add('critical-protection');
+    if (f.freeAction) tags.add('free-action');
+    if (f.mindShielding) tags.add('mind-shielding');
     if (f.magicResistance) tags.add('magic-resistance');
     for (const d of f.damageImmunities ?? []) tags.add('immune-' + d);
     for (const d of f.damageVulnerabilities ?? []) tags.add('vulnerable-' + d);

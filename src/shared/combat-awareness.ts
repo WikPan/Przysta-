@@ -1,3 +1,4 @@
+import { conditionSuppressed } from './character-extras.js';
 import type { Campaign, Snapshot, Token, RollMode } from './model.js';
 import type { Character, Weapon } from './characters.js';
 import { disabledConditions } from './combat.js';
@@ -19,7 +20,12 @@ function able(s: Table, t: Token) {
     (c
       ? c.hp.current > 0 && c.lifeState !== 'dead'
       : t.vitals?.state !== 'dead' && t.vitals?.state !== 'unconscious') &&
-    !s.combat.effects.some((e) => e.actorId === t.id && disabledConditions.includes(e.condition))
+    !s.combat.effects.some(
+      (e) =>
+        e.actorId === t.id &&
+        disabledConditions.includes(e.condition) &&
+        !conditionSuppressed(c, e),
+    )
   );
 }
 export function adjacent(a: Token, b: Token, grid: number) {

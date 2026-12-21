@@ -1,3 +1,4 @@
+import { MindRingControls } from './MindRingControls';
 import { darkvisionFeet, effectiveLanguages } from '../shared/character-extras';
 import { bonusTitle, bonusSummary } from './ForgeBonus';
 import { itemPowers, itemSpell } from '../shared/magic-items';
@@ -1602,6 +1603,9 @@ export function InventoryPanel({
             </div>
             {relicSession && relicNotify && (
               <RelicActions c={c} item={item} session={relicSession} notify={relicNotify} />
+            )}
+            {relicSession && relicNotify && (
+              <MindRingControls c={c} item={item} session={relicSession} notify={relicNotify} />
             )}
             {item.spellStoring && (
               <RingStorage

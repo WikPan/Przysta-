@@ -158,10 +158,10 @@ Przegląd [publicznego wykazu SRD 5e](https://5e.d20srd.org/srd/magicItems/magic
 | 150 | Pierścień żywiołów | MG | Rozliczaj szczególne działanie ręcznie. |
 | 151 | Pierścień uniku | MG | Rozliczaj szczególne działanie ręcznie. |
 | 152 | Powolne spadanie | MG | Rozliczaj szczególne działanie ręcznie. |
-| 153 | Pierścień swobody | MG | Rozliczaj szczególne działanie ręcznie. |
+| 153 | Pierścień swobody | Wzorzec | Swoboda ruchu: brak dodatkowego kosztu trudnego terenu; blokada magicznego spowolnienia, restrained i paralyzed. Zwykłe więzy i obrażenia terenu pozostają. |
 | 154 | Pierścień niewidzialności | MG | Rozliczaj szczególne działanie ręcznie. |
 | 155 | Pierścień skoku | MG | Rozliczaj szczególne działanie ręcznie. |
-| 156 | Ochrona umysłu | MG | Rozliczaj szczególne działanie ręcznie. |
+| 156 | Ochrona umysłu | Wzorzec | Osłona umysłu, zgoda na telepatię per nadawca, ukrywanie samego pierścienia za akcję i jedna dusza z możliwością odejścia. Oddziaływania identyfikują jawne tagi mechaniczne. |
 | 157 | Pierścień ochrony | Wzorzec | Pierścień → KP i rzuty obronne |
 | 158 | Regeneracja | MG | Rozliczaj szczególne działanie ręcznie. |
 | 159 | Pierścień odporności | Wzorzec | Pierścień → odporność i dostrojenie |

@@ -1,3 +1,4 @@
+import { effectiveFeatures } from '../shared/character-extras';
 import { darkvisionFeet } from '../shared/character-extras';
 import { measurementPixels, type MeasureTool } from '../shared/map-measurement';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
@@ -1089,7 +1090,14 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           c = snapshot.characters.find((c) => c.id === token.id),
           end = snapped(drag, scene),
           actor = snapshot.combat.actors.find((a) => a.id === token.id),
-          trace = movementTrace(scene, snapshot.combat, token, end, token.flying || !!c?.jumpMode);
+          trace = movementTrace(
+            scene,
+            snapshot.combat,
+            token,
+            end,
+            token.flying || !!c?.jumpMode,
+            !!c && effectiveFeatures(c).some((f) => f.freeAction),
+          );
         const remaining = c ? movementBudget(c, snapshot.combat) - (actor?.moved ?? 0) : Infinity,
           ok = !snapshot.combat.active || trace.cost <= remaining + 0.01;
         walkOverlay

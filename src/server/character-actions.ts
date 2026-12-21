@@ -1,3 +1,4 @@
+import { mentalWardReason } from '../shared/mind-ward.js';
 import { abilityScore } from '../shared/character-extras.js';
 import { situationalChecks } from '../shared/character-extras.js';
 import { spellTags } from '../shared/spell-tags.js';
@@ -1323,7 +1324,9 @@ export function performAction(
     }
     for (const target of action.targets ?? []) {
       const character = state.characters.find((c) => c.id === target.id)!;
-      const reason = immunityReason(character, spell.condition, spell.effectTags);
+      const reason = spell.effectTags.includes('telepathy')
+        ? mentalWardReason(character, 'telepathy', c.id)
+        : immunityReason(character, spell.condition, [...spell.effectTags, 'spell-effect']);
       if (reason) {
         target.blockedReason = reason;
         target.applied =

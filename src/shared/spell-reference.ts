@@ -28,6 +28,12 @@ export function referenceSpell(s: ReferenceSpell): Spell {
     duration: s.duration.slice(0, 80),
     concentration: /concentration/i.test(s.duration),
     prepared: false,
+    effectTags:
+      s.id === 'detect-thoughts'
+        ? ['mind-reading']
+        : s.id === 'telepathic-bond'
+          ? ['telepathy']
+          : [],
     kind: 'utility',
     saveAbility: 'dex',
     dice: { count: 0, sides: '6', bonus: 0, type: '' },

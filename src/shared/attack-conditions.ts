@@ -1,3 +1,4 @@
+import { conditionSuppressed } from './character-extras.js';
 import { flankingAlly } from './combat-awareness.js';
 import type { Campaign, Snapshot, RollMode } from './model.js';
 import { feetDistance, type Condition } from './combat.js';
@@ -11,7 +12,15 @@ export function attackConditions(
   effectAdvantage = false,
 ) {
   const has = (id: string | undefined, conditions: Condition[]) =>
-    state.combat.effects.some((e) => e.actorId === id && conditions.includes(e.condition));
+    state.combat.effects.some(
+      (e) =>
+        e.actorId === id &&
+        conditions.includes(e.condition) &&
+        !conditionSuppressed(
+          state.characters.find((c) => c.id === id),
+          e,
+        ),
+    );
   const a = state.scene.tokens.find((t) => t.id === attacker),
     b = state.scene.tokens.find((t) => t.id === target);
   const close = a && b && feetDistance(a, b, state.scene.grid.size) <= 5.01;

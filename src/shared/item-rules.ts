@@ -6,6 +6,8 @@ export const tagLabels: Record<string, string> = {
   'immune-magic-missile': 'Blokowanie Magic Missile',
   'stabilize-dying': 'Stabilizacja na początku tury',
   'double-hit-die-healing': 'Podwójne leczenie kością wytrzymałości',
+  'free-action': 'Swoboda ruchu',
+  'mind-shielding': 'Osłona umysłu',
   darkvision: 'Widzenie w ciemności',
   'except-dwarf': 'Poza krasnoludami',
   'appearance-dawn': 'Wygląd o świcie',

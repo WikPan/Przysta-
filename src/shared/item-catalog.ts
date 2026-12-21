@@ -775,6 +775,28 @@ itemCatalog.push(
     ],
   ),
 );
+itemCatalog.push(
+  enchanted(
+    'ring-free-action',
+    'Ring of Free Action',
+    'ring-left',
+    'rare',
+    [],
+    'Trudny teren nie kosztuje dodatkowego ruchu. Magia nie może zmniejszać prędkości, paraliżować ani unieruchamiać. Zwykłe więzy i obrażenia terenu nadal działają.',
+    ['ring'],
+    [passive('free-action', 'Swoboda ruchu', { freeAction: true })],
+  ),
+  enchanted(
+    'ring-mind-shielding',
+    'Ring of Mind Shielding',
+    'ring-left',
+    'uncommon',
+    [],
+    'Chroni przed magicznym odczytem myśli, wykrywaniem kłamstw, charakteru i typu istoty. Wymaga zgody na telepatię. Może ukryć sam pierścień i przechować jedną duszę.',
+    ['ring'],
+    [passive('mind-shielding', 'Osłona umysłu', { mindShielding: true })],
+  ),
+);
 for (const entry of itemCatalog) {
   const { item, weapon, armor } = entry;
   if (armor) item.armorProfile = armor;
