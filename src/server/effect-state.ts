@@ -1,3 +1,5 @@
+import { featureSchema } from '../shared/character-extras.js';
+import { damageTypes } from '../shared/progression-schema.js';
 import { beastForms } from '../shared/beast-forms.js';
 import type { Campaign } from '../shared/model.js';
 import { hasEffect } from '../shared/effects.js';
@@ -15,6 +17,27 @@ export function syncPersistentZones(state: Campaign) {
 export function syncEffectState(state: Campaign) {
   syncPersistentZones(state);
   for (const c of state.characters) {
+    const resist = damageTypes.filter((t) =>
+      state.combat.effects.some(
+        (e) => e.actorId === c.id && e.condition === 'resistance' && e.tags.includes('resist-' + t),
+      ),
+    );
+    const previous = c.features.find((f) => f.id === 'effect:potion-resistance');
+    if ((previous?.damageResistances ?? []).join() !== resist.join()) {
+      c.features = c.features.filter((f) => f !== previous);
+      if (resist.length)
+        c.features.push(
+          featureSchema.parse({
+            id: 'effect:potion-resistance',
+            name: 'Odporność z mikstury',
+            description: 'Do wygaśnięcia efektu',
+            source: 'item',
+            enabled: true,
+            damageResistances: resist,
+          }),
+        );
+      c.revision++;
+    }
     const woreArmor =
       (!c.wildShape &&
         !c.wildShape &&
@@ -31,14 +54,15 @@ export function syncEffectState(state: Campaign) {
     if (!flying && previousFly)
       c.flight.active = !!beastForms.find((f) => f.id === c.wildShape?.formId)?.fly;
     const sizes = ['tiny', 'small', 'medium', 'large', 'huge', 'gargantuan'];
-    let size = sizes.indexOf(c.size);
+    const token = state.scene.tokens.find((t) => t.id === c.id);
+    let size = sizes.indexOf(token?.declaredSize ?? c.size);
     if (hasEffect(state.combat, c.id, 'enlarged')) size = Math.min(5, size + 1);
     else if (hasEffect(state.combat, c.id, 'reduced')) size = Math.max(0, size - 1);
-    const token = state.scene.tokens.find((t) => t.id === c.id);
     if (token) {
       token.footprint = [0.5, 1, 1, 2, 3, 4][size];
       token.visualScale = [0.5, 0.75, 1, 2, 3, 4][size];
-      token.flying = c.flight.active;
+      token.flying = c.flight.active || !!token.naturalFlight;
+      if (!token.flying) token.altitude = undefined;
       token.portrait = c.portrait;
     }
 

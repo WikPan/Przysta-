@@ -1,5 +1,7 @@
 import { build } from 'esbuild';
 import { mkdir } from 'node:fs/promises';
+// Electron downloads its runtime on first import. The packager reads electronDist directly.
+import 'electron';
 await mkdir('out/desktop', { recursive: true });
 await build({
   entryPoints: ['src/desktop/backend.ts'],

@@ -1,3 +1,4 @@
+import { abilityScore } from './character-extras.js';
 import { featRules } from './feat-rules.js';
 import { ancestryTraits } from './ancestry.js';
 import { classMilestones } from './class-milestones.js';
@@ -75,7 +76,7 @@ export function generatedFeatures(c: Character) {
 }
 export function profileHP(c: Character) {
   const p = c.progression!,
-    con = modifier(c.abilities.con);
+    con = modifier(abilityScore(c, 'con'));
   return Math.max(
     1,
     p.hpHistory.reduce((sum, h) => sum + Math.max(1, h.value + con), 0) +

@@ -1,3 +1,7 @@
+import { itemActive, type InventoryItem } from '../shared/character-extras';
+import { itemPowers, itemSpell, itemChargeCost } from '../shared/magic-items';
+import type { SigilMotif } from '../shared/iconography';
+import { ArcaneSigil } from './ArcaneSigil';
 import { beastForms } from '../shared/beast-forms';
 import { useEffect, useState } from 'react';
 import { X, Link2, Zap, Skull, Shield, Eye, EyeOff } from 'lucide-react';
@@ -5,6 +9,7 @@ import type { Character } from '../shared/characters';
 import { conditionNames, feetDistance } from '../shared/combat';
 import { classLevel } from '../shared/rule-packs';
 import { effectiveSpeed, movementBudget } from '../shared/effects';
+import { RelicActions } from './RelicControls';
 import type { Session } from './useSession';
 import { createId } from './id';
 export function ActionInbox({
@@ -337,6 +342,8 @@ export function EffectStrip({
   );
 }
 export function SpecialActions({
+  combatBar,
+  intent,
   session,
   character: c,
   notify,
@@ -344,6 +351,8 @@ export function SpecialActions({
   session: Session;
   character: Character;
   notify: (s: string) => void;
+  combatBar?: boolean;
+  intent?: (v: import('../shared/combat').CastIntent) => void;
 }) {
   const s = session.snapshot!,
     [cost, setCost] = useState<'action' | 'bonus' | 'haste'>('action'),
@@ -352,7 +361,130 @@ export function SpecialActions({
     actor = s.combat.actors.find((a) => a.id === c.id),
     origin = s.scene.tokens.find((t) => t.id === c.id),
     cunning = classLevel(c, 'rogue') >= 2;
+  const [drop, setDrop] = useState(String(origin?.altitude || 30));
+  useEffect(() => setDrop(String(origin?.altitude || 30)), [origin?.altitude, c.id]);
+  const ki = c.resources.find((r) => r.id === 'ki');
+  const [tech, setTech] = useState('');
+  const items = c.inventory
+    .flatMap(itemPowers)
+    .filter(
+      (i) =>
+        !i.inactiveDose &&
+        i.quantity > 0 &&
+        (i.consumable || i.grantedSpell || i.category === 'potion'),
+    );
+  const useItem = async (i: InventoryItem) => {
+    if (busy) return;
+    if (i.grantedSpell && intent) {
+      intent({
+        characterId: c.id,
+        kind: 'spell',
+        key: i.grantedSpell,
+        slotLevel: itemSpell(i, i.grantedSpell)?.level,
+        itemId: i.id,
+        slotSource: 'item',
+      });
+      return;
+    }
+    setBusy(true);
+    try {
+      await session.request('character:action', {
+        kind: 'item',
+        key: i.id,
+        mode: 'normal',
+        characterId: c.id,
+        requestId: createId(),
+        combatRevision: s.combat.revision,
+      });
+      setTech('');
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const itemButton = (i: InventoryItem) => {
+    const spell = itemSpell(i, i.grantedSpell);
+    const issue = i.grantedSpell
+      ? !intent || !spell
+        ? 'Otwórz panel walki'
+        : !itemActive(i)
+          ? 'Wyposaż i dostrój'
+          : i.charges &&
+              i.charges.remaining < itemChargeCost(i, spell, i.forge?.castLevel ?? spell.level) &&
+              !(i.forge?.slot && c.slots[(i.forge.castLevel ?? spell.level) - 1]?.remaining)
+            ? 'Brak ładunków'
+            : ''
+      : '';
+    return (
+      <button
+        key={i.id + ':' + i.grantedSpell}
+        disabled={busy || !!issue}
+        onClick={() => void useItem(i)}
+      >
+        <ArcaneSigil
+          identity={i.id}
+          motif={i.grantedSpell ? 'wand' : 'potion'}
+          label={i.name}
+          tag={i.grantedSpell ? 'fire' : 'healing'}
+        />
+        <span>
+          {i.name}
+          <small>
+            {issue ||
+              (spell
+                ? spell.name + ' · ' + (i.charges ? i.charges.remaining + '/' + i.charges.max : '')
+                : (i.consumable?.rounds
+                    ? i.consumable.rounds + ' rund'
+                    : (i.consumable?.expression ?? 'Użyj')) +
+                  ' · ×' +
+                  i.quantity)}
+          </small>
+        </span>
+      </button>
+    );
+  };
+  const techniques = ki && s.combat.active && (
+    <details className="ki-tools" open>
+      <summary>Techniki · 1 Ki + bonus</summary>
+      <div className="ki-grid">
+        {(
+          [
+            ['ki-dodge', 'Patient Defense', 'Dodge', 'shield'],
+            ['ki-flurry', 'Flurry of Blows', '2 ciosy po Ataku', 'hand'],
+            ['ki-dash', 'Step of the Wind', 'Sprint · skok ×2', 'wing'],
+            ['ki-disengage', 'Step of the Wind', 'Odskok · skok ×2', 'portal'],
+          ] as const
+        ).map(([id, name, desc, motif]) => (
+          <button
+            key={id}
+            disabled={
+              busy ||
+              !ki.remaining ||
+              !actor?.bonus ||
+              s.combat.currentId !== c.id ||
+              (id === 'ki-flurry' && !actor.attackAction)
+            }
+            onClick={() => void send(id)}
+          >
+            <ArcaneSigil identity={id} label={name} motif={motif} tag="cold" />
+            {name}
+            <small>{id === 'ki-flurry' && !actor?.attackAction ? 'Najpierw Atak' : desc}</small>
+          </button>
+        ))}
+        {!!actor?.flurryRemaining && intent && (
+          <button
+            className="strike"
+            onClick={() => intent({ characterId: c.id, kind: 'weapon', key: 'ki-strike' })}
+          >
+            Uderz · pozostało {actor.flurryRemaining}/2
+          </button>
+        )}
+      </div>
+    </details>
+  );
   useEffect(() => {
+    setTech('');
     setCost('action');
     setTarget('');
   }, [c.id]);
@@ -363,7 +495,7 @@ export function SpecialActions({
         : current,
     );
   }, [cunning, actor?.hasteAction]);
-  const send = async (key: string) => {
+  const send = async (key: string, selected = target) => {
     if (busy) return;
     setBusy(true);
     try {
@@ -373,10 +505,12 @@ export function SpecialActions({
         kind: 'special',
         key,
         mode: 'normal',
-        targetIds: target ? [target] : [],
+        targetIds: selected ? [selected] : [],
+        fallFeet: key === 'fall' ? Number(drop) : 0,
         specialCost: key === 'hex-move' ? 'bonus' : cost,
         combatRevision: s.combat.active ? s.combat.revision : undefined,
       });
+      setTech('');
     } catch (e) {
       notify((e as Error).message);
     } finally {
@@ -384,86 +518,241 @@ export function SpecialActions({
     }
   };
   return (
-    <details className="special-actions">
-      <summary>
-        <Zap size={14} />
-        Akcje specjalne <small>{cunning ? 'Cunning Action' : ''}</small>
-      </summary>
-      <div>
-        <div className="special-action-budget">
-          <span>
-            Ruch {actor?.moved?.toFixed(0) ?? 0}/{movementBudget(c, s.combat)} stóp
-          </span>
-          <select
-            aria-label="Koszt akcji specjalnej"
-            value={cost}
-            onChange={(e) => setCost(e.target.value as typeof cost)}
-          >
-            <option value="action">Akcja</option>
-            {cunning && <option value="bonus">Bonus · Cunning Action</option>}
-            {actor?.hasteAction && <option value="haste">Dodatkowa akcja Haste</option>}
-          </select>
-        </div>
-        <div className="special-action-grid">
-          {[
-            ...(c.resources.some(
-              (r) => r.id === 'superiority' && r.remaining && r.selections.includes('Rally'),
-            )
-              ? [['rally', 'Rally', 'THP · bonus akcja']]
-              : []),
-            ['stabilize', 'Stabilizuj', 'Medycyna DC 10'],
-            ['dash', 'Dash', '+' + effectiveSpeed(c, s.combat) + ' ruchu'],
-            ['disengage', 'Disengage', 'Bez OA'],
-            ['hide', 'Hide', 'Skradanie'],
-            ['dodge', 'Dodge', 'Obrona'],
-            ['help', 'Help', 'Pomoc'],
-            ['ready', 'Ready', 'Przygotuj'],
-            ['search', 'Search', 'Percepcja'],
-            ['grapple', 'Grapple', 'Pochwyć'],
-            ['shove', 'Shove', 'Powal'],
-            ['talk', 'Rozmowa', 'Perswazja'],
-            ['use-object', 'Przedmiot', 'Interakcja'],
-          ].map(([key, name, desc]) => (
-            <button
-              key={key}
-              disabled={
-                busy ||
-                (cost === 'bonus' && !['dash', 'disengage', 'hide'].includes(key)) ||
-                (cost === 'haste' && !['dash', 'disengage', 'hide', 'use-object'].includes(key))
-              }
-              onClick={() => void send(key)}
+    <>
+      {combatBar && techniques}
+      {c.inventory
+        .filter((i) => itemActive(i) && (i.curse || i.calling || i.transformation))
+        .map((item) => (
+          <RelicActions key={item.id} c={c} item={item} session={session} notify={notify} />
+        ))}
+      {combatBar && items.some((i) => i.quickAccess) && (
+        <div className="battle-items">{items.filter((i) => i.quickAccess).map(itemButton)}</div>
+      )}
+      <details className="special-actions">
+        <summary>
+          <Zap size={14} />
+          Akcje specjalne <small>{cunning ? 'Cunning Action' : ''}</small>
+        </summary>
+        <div>
+          {!combatBar && techniques}
+          <div className="special-action-budget">
+            <span>
+              Ruch {actor?.moved?.toFixed(0) ?? 0}/{movementBudget(c, s.combat)} stóp
+            </span>
+            <select
+              aria-label="Koszt akcji specjalnej"
+              value={cost}
+              onChange={(e) => setCost(e.target.value as typeof cost)}
             >
-              <strong>{name}</strong>
-              <small>{desc}</small>
+              <option value="action">Akcja</option>
+              {cunning && <option value="bonus">Bonus · Cunning Action</option>}
+              {actor?.hasteAction && <option value="haste">Dodatkowa akcja Haste</option>}
+            </select>
+          </div>
+          {tech === 'use-object' ? (
+            <div className="choose-special">
+              <button className="button secondary" onClick={() => setTech('')}>
+                ← Akcje · przedmioty
+              </button>
+              <div className="battle-items">{items.map(itemButton)}</div>
+              {!items.length && <p>Brak mikstur i przedmiotów z zaklęciami.</p>}
+              <button className="button secondary" onClick={() => void send('use-object')}>
+                Inna interakcja · uzgodnij z MG
+              </button>
+            </div>
+          ) : tech && origin ? (
+            <div className="choose-special">
+              <button className="button secondary" onClick={() => setTech('')}>
+                ← Akcje · {tech}
+              </button>
+              <small>Wskaż cel, aby wykonać akcję.</small>
+              <div className="target-grid">
+                {s.scene.tokens
+                  .filter((t) => t.id !== c.id)
+                  .sort(
+                    (a, b) =>
+                      feetDistance(origin, a, s.scene.grid.size) -
+                      feetDistance(origin, b, s.scene.grid.size),
+                  )
+                  .map((t) => {
+                    const d = feetDistance(origin, t, s.scene.grid.size);
+                    return (
+                      <button
+                        key={t.id}
+                        disabled={busy || (tech !== 'rally' && d > 5.01)}
+                        onClick={() => void send(tech, t.id)}
+                      >
+                        {t.name}
+                        <small>{+d.toFixed(1)} stóp</small>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          ) : (
+            <div className="special-action-grid">
+              {[
+                ...(c.resources.some(
+                  (r) => r.id === 'superiority' && r.remaining && r.selections.includes('Rally'),
+                )
+                  ? [['rally', 'Rally', 'THP · bonus akcja']]
+                  : []),
+                ['stabilize', 'Stabilizuj', 'Medycyna DC 10'],
+                ['dash', 'Dash · sprint', '+' + effectiveSpeed(c, s.combat) + ' ruchu'],
+                ['disengage', 'Disengage', 'Bez OA'],
+                ['hide', 'Hide', 'Skradanie'],
+                ['dodge', 'Dodge', 'Obrona'],
+                ['help', 'Help', 'Pomoc'],
+                ['use-object', 'Przedmiot', 'Ekwipunek'],
+                ['ready', 'Ready', 'Przygotuj'],
+                ['search', 'Search', 'Percepcja'],
+                ['grapple', 'Grapple', 'Pochwyć'],
+                ['shove', 'Shove', 'Powal'],
+                ['talk', 'Rozmowa', 'Perswazja'],
+              ].map(([key, name, desc]) => (
+                <button
+                  key={key}
+                  disabled={
+                    busy ||
+                    (cost === 'bonus' && !['dash', 'disengage', 'hide'].includes(key)) ||
+                    (cost === 'haste' && !['dash', 'disengage', 'hide', 'use-object'].includes(key))
+                  }
+                  aria-pressed={tech === key}
+                  onClick={() =>
+                    ['use-object', 'grapple', 'shove', 'help', 'stabilize', 'rally'].includes(key)
+                      ? setTech(tech === key ? '' : key)
+                      : void send(key)
+                  }
+                >
+                  <ArcaneSigil
+                    identity={key}
+                    label={name}
+                    tag="gold"
+                    motif={
+                      (
+                        {
+                          dash: 'wing',
+                          grapple: 'hand',
+                          shove: 'arrow',
+                          dodge: 'shield',
+                          hide: 'eye',
+                          disengage: 'portal',
+                          search: 'key',
+                          help: 'heart',
+                          stabilize: 'potion',
+                          ready: 'clock',
+                          talk: 'book',
+                          rally: 'star',
+                        } as Record<string, SigilMotif>
+                      )[key] ?? 'ring'
+                    }
+                  />
+                  <strong>{name}</strong>
+                  <small>{desc}</small>
+                </button>
+              ))}
+            </div>
+          )}
+          {!tech &&
+            (c.progression?.feats.includes('shield-master') ||
+              s.combat.concentrations.some(
+                (co) => co.actorId === c.id && co.spellId === 'hex',
+              )) && (
+              <select
+                aria-label="Cel akcji specjalnej"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+              >
+                <option value="">Cel (Grapple / Shove / Hex)…</option>
+                {s.scene.tokens
+                  .filter((t) => t.id !== c.id)
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                      {origin
+                        ? ` · ${feetDistance(origin, t, s.scene.grid.size).toFixed(0)} stóp`
+                        : ''}
+                    </option>
+                  ))}
+              </select>
+            )}
+          {s.combat.concentrations.some((co) => co.actorId === c.id && co.spellId === 'hex') && (
+            <button disabled={busy || !target} onClick={() => void send('hex-move')}>
+              Przenieś Hex · bonus akcja, bez slotu
             </button>
-          ))}
+          )}
+          {c.progression?.feats.includes('shield-master') && (
+            <button
+              className="button secondary"
+              disabled={busy || !target || !actor?.attackAction || !actor.bonus}
+              onClick={() => void send('shield-shove')}
+            >
+              Shield Master · powal tarczą (bonus)
+            </button>
+          )}
+          <details className="drop-tools">
+            <summary>Upadek · obrażenia</summary>
+            <label>
+              Wysokość (stopy)
+              <input
+                type="number"
+                min={1}
+                max={5000}
+                value={drop}
+                onChange={(e) => setDrop(e.target.value)}
+              />
+            </label>
+            <small>{c.name} · po upadku wysokość 0. Obrażenia powodują powalenie.</small>
+            <button
+              disabled={busy || !Number.isInteger(+drop) || +drop < 1 || +drop > 5000}
+              onClick={() => void send('fall')}
+            >
+              Rozlicz upadek · {Math.min(20, Math.max(0, Math.floor(+drop / 10)))}d6
+            </button>
+          </details>
+          {intent && (
+            <details>
+              <summary>Rzut przedmiotem</summary>
+              <button
+                className="button secondary"
+                onClick={() => intent({ characterId: c.id, kind: 'weapon', key: 'scene-stone' })}
+              >
+                Kamień z otoczenia · 1d4 + SIŁ
+              </button>
+              <small>Wymaga zgody MG. Nie zużywa ekwipunku.</small>
+              {c.inventory
+                .filter(
+                  (i) =>
+                    i.quantity && (i.tags?.includes('improvised') || i.tags?.includes('thrown')),
+                )
+                .map((i) => (
+                  <button
+                    key={i.id}
+                    className="button secondary"
+                    onClick={() =>
+                      intent({
+                        characterId: c.id,
+                        kind: 'weapon',
+                        key: 'improvised:' + i.id,
+                        improvisedItemId: i.id,
+                      })
+                    }
+                  >
+                    Rzuć {i.name} · {i.quantity} szt.
+                  </button>
+                ))}
+              <small>
+                W ekwipunku zaznacz przedmiot do rzutu. Zużywa 1 sztukę. Zasięg 20/60 stóp.
+              </small>
+            </details>
+          )}
+          <p className="field-note">
+            DM zatwierdza zamiar. Warunki ukrycia, Help, Ready, rozmiar przy chwytach i nietypowe
+            interakcje rozstrzyga prowadzący.
+          </p>
         </div>
-        <select
-          aria-label="Cel akcji specjalnej"
-          value={target}
-          onChange={(e) => setTarget(e.target.value)}
-        >
-          <option value="">Cel (Grapple / Shove / Hex)…</option>
-          {s.scene.tokens
-            .filter((t) => t.id !== c.id)
-            .map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-                {origin ? ` · ${feetDistance(origin, t, s.scene.grid.size).toFixed(0)} stóp` : ''}
-              </option>
-            ))}
-        </select>
-        {s.combat.concentrations.some((co) => co.actorId === c.id && co.spellId === 'hex') && (
-          <button disabled={busy || !target} onClick={() => void send('hex-move')}>
-            Przenieś Hex · bonus akcja, bez slotu
-          </button>
-        )}
-        <p className="field-note">
-          DM zatwierdza zamiar. Warunki ukrycia, Help, Ready, rozmiar przy chwytach i nietypowe
-          interakcje rozstrzyga prowadzący.
-        </p>
-      </div>
-    </details>
+      </details>
+    </>
   );
 }
 export function FamiliarControls({

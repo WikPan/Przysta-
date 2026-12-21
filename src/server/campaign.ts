@@ -256,6 +256,48 @@ export class CampaignEngine {
     });
   }
 
+  formation(
+    person: Identity,
+    requestId: string,
+    members: { id: string; revision: number }[],
+    dx: number,
+    dy: number,
+  ) {
+    if (person.role !== 'dm') throw new RuleError('Grupy przesuwa DM.');
+    return this.characterCommand(person, requestId, (state) => {
+      if (state.combat.active) throw new RuleError('W walce wykonuj ruchy po kolei.');
+      if (
+        !Number.isInteger(dx) ||
+        !Number.isInteger(dy) ||
+        new Set(members.map((m) => m.id)).size !== members.length
+      )
+        throw new RuleError('Nieprawidłowa formacja.');
+      for (const m of members) {
+        const token = state.scene.tokens.find((t) => t.id === m.id);
+        if (
+          !token ||
+          token.revision !== m.revision ||
+          (this.locks.get(m.id)?.expires ?? 0) > Date.now()
+        )
+          throw new RuleError(
+            'Jednostka jest zajęta lub zmieniła pozycję. Zaznacz grupę ponownie.',
+          );
+        const x = token.x + dx * state.scene.grid.size,
+          y = token.y + dy * state.scene.grid.size;
+        const p = { x, y },
+          radius = (state.scene.grid.size * (token.footprint ?? 1)) / 2;
+        if (
+          x < radius ||
+          y < radius ||
+          x > state.scene.width - radius ||
+          y > state.scene.height - radius
+        )
+          throw new RuleError('Cała grupa musi mieścić się na mapie.');
+        Object.assign(token, p);
+        token.revision++;
+      }
+    });
+  }
   commit(person: Identity, socketId: string, input: CommitInput) {
     return this.transaction((state) => {
       if (this.seen(state, person, input.requestId)) return { duplicate: true };
@@ -263,7 +305,10 @@ export class CampaignEngine {
       const token = state.scene.tokens.find((item) => item.id === input.tokenId)!;
       if (token.revision !== input.revision)
         throw new RuleError('Pozycja zmieniła się. Odświeżono stan tokena.');
-      const next = snapPosition(input, state.scene, token.footprint);
+      const next = {
+        ...snapPosition(input, state.scene, token.footprint),
+        altitude: token.altitude,
+      };
       const pending = spendMovement(state, token.id, token, next);
       const c = state.characters.find((c) => c.id === token.id);
       if (c?.jumpMode) {
@@ -353,6 +398,15 @@ export class CampaignEngine {
     if (person.role !== 'dm') throw new RuleError('Tylko prowadzący może zmieniać mapę.');
     return this.transaction((state) => {
       Object.assign(state.scene, changes);
+      if (changes.grid)
+        for (const entry of state.compendium) {
+          if (
+            entry.kind === 'map' &&
+            entry.data.mapUrl === state.scene.mapUrl &&
+            entry.ownerId === person.id
+          )
+            entry.data.grid = { ...changes.grid };
+        }
       for (const token of state.scene.tokens) {
         Object.assign(token, snapPosition(token, state.scene));
         token.revision++;

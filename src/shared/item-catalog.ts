@@ -1,4 +1,6 @@
-import { inventoryItemSchema, type InventoryItem } from './character-extras.js';
+import { assembleItem, unpackItem } from './item-blueprint.js';
+import { damageNames, damageTypes } from './progression-schema.js';
+import { featureSchema, inventoryItemSchema, type InventoryItem } from './character-extras.js';
 import { weaponSchema, type Weapon } from './characters.js';
 import { magicItemCatalog } from './magic-item-catalog.js';
 export type CatalogItem = {
@@ -268,3 +270,453 @@ for (const entry of mundaneTemplates) {
     });
   }
 }
+
+const passive = (id: string, name: string, values: Partial<InventoryItem['features'][number]>) =>
+  featureSchema.parse({ name, id, description: name, enabled: true, source: 'item', ...values });
+for (const { item: base, armor } of mundaneTemplates) {
+  if (!armor || base.magicItemId) continue;
+  const addArmor = (
+    id: string,
+    name: string,
+    feature: InventoryItem['features'][number],
+    requiresAttunement: boolean,
+  ) => {
+    itemCatalog.push({
+      armor,
+      item: inventoryItemSchema.parse({
+        ...base,
+        id: id + '-' + base.id,
+        name: base.name + ' · ' + name,
+        slot: 'body',
+        magicItemId: id,
+        tier: requiresAttunement ? 'rare' : 'uncommon',
+        unitValueGP: 0,
+        requiresAttunement,
+        features: [feature],
+        tags: [...(base.tags ?? []), 'magic', 'srd-2014', id],
+      }),
+    });
+  };
+  if (armor.category !== 'light' && base.id !== 'hide')
+    addArmor(
+      'adamantine',
+      'Adamant',
+      passive('adamantine', 'Ochrona przed krytykiem', { criticalProtection: true }),
+      false,
+    );
+  for (const t of damageTypes.filter((t) => !['piercing', 'bludgeoning', 'slashing'].includes(t)))
+    addArmor(
+      'resistance-' + t,
+      'Odporność · ' + damageNames[t],
+      passive('resist-' + t, 'Odporność · ' + damageNames[t], { damageResistances: [t] }),
+      true,
+    );
+}
+itemCatalog.push(
+  item('mantle-spell-resistance', 'Mantle of Spell Resistance', 'magic', 1, 0, {
+    slot: 'cloak',
+    requiresAttunement: true,
+    tier: 'rare',
+    features: [passive('magic-resistance', 'Przewaga na magię', { magicResistance: true })],
+    tags: ['magic', 'srd-2014', 'cloak'],
+  }),
+  item('periapt-proof-poison', 'Periapt of Proof against Poison', 'magic', 1, 0, {
+    slot: 'neck',
+    tier: 'rare',
+    features: [
+      passive('immune-poison', 'Niewrażliwość na truciznę', { damageImmunities: ['poison'] }),
+      passive('immune-poisoned', 'Ochrona przed zatruciem', { immuneConditions: ['poisoned'] }),
+    ],
+    tags: ['magic', 'srd-2014', 'neck'],
+  }),
+);
+for (const kind of ['arrows', 'bolts', 'bullets'] as const)
+  for (const n of [1, 2, 3]) {
+    if (n === 1 && kind === 'arrows') continue;
+    const base = itemCatalog.find((e) => e.item.id === kind)!.item;
+    itemCatalog.push({
+      item: {
+        ...base,
+        id: kind + '-plus-' + n,
+        name: base.name + ' +' + n,
+        quantity: 1,
+        unitValueGP: 0,
+        ammo: { kind, attackBonus: n, magical: true },
+        tags: ['magic', 'srd-2014'],
+      },
+    });
+  }
+for (const type of damageTypes.filter(
+  (t) => !['piercing', 'bludgeoning', 'slashing'].includes(t),
+)) {
+  itemCatalog.push(
+    item(
+      'potion-resistance-' + type,
+      'Mikstura odporności · ' + damageNames[type],
+      'potion',
+      0.5,
+      0,
+      {
+        tier: 'uncommon',
+        tags: ['magic', 'srd-2014'],
+        consumable: {
+          kind: 'resistance',
+          resistance: type,
+          rounds: 600,
+          expression: '1d4',
+          cost: 'action',
+        },
+      },
+    ),
+  );
+}
+const relicPower = (form: string, minutes: number, recharge: 'long' | 'short' | 'dawn') => ({
+  form,
+  minutes,
+  recharge,
+  max: 1,
+  remaining: 1,
+  cost: 'action' as const,
+  mode: 'after-owner' as const,
+});
+itemCatalog.push(
+  item('wolf-figurine', 'Figurka wilka', 'magic', 1, 0, {
+    slot: 'other',
+    tier: 'rare',
+    calling: relicPower('wolf', 10, 'dawn'),
+    description: 'Przywołaj wilka na 10 minut. Odnawia się o świcie.',
+    tags: ['magic', 'custom'],
+  }),
+  item('eagle-cloak', 'Płaszcz orła', 'magic', 1, 0, {
+    slot: 'cloak',
+    requiresAttunement: true,
+    tier: 'rare',
+    transformation: relicPower('giant-eagle', 10, 'long'),
+    description: 'Przyjmij postać wielkiego orła na 10 minut.',
+    tags: ['magic', 'custom'],
+  }),
+  item('winter-fang', 'Kieł zimy', 'magic', 1, 0, {
+    slot: 'neck',
+    requiresAttunement: true,
+    tier: 'rare',
+    curse: { target: 'vulnerability', damage: 'fire', value: 1, note: 'Ogień parzy podwójnie.' },
+    features: [passive('winter', 'Odporność na zimno', { damageResistances: ['cold'] })],
+    calling: relicPower('wolf', 1, 'short'),
+    transformation: { ...relicPower('brown-bear', 1, 'long'), cost: 'bonus' },
+    description: 'Odporność na zimno. Po dostrojeniu i wyposażeniu wiąże właściciela klątwą.',
+    tags: ['magic', 'custom'],
+  }),
+);
+for (const protectedType of ['piercing', 'bludgeoning', 'slashing'] as const) {
+  const [damage, secondDamage] = (['piercing', 'bludgeoning', 'slashing'] as const).filter(
+    (t) => t !== protectedType,
+  );
+  const plate = itemCatalog.find((x) => x.item.id === 'plate')!;
+  itemCatalog.push({
+    armor: plate.armor,
+    item: inventoryItemSchema.parse({
+      ...plate.item,
+      id: 'vulnerability-' + protectedType,
+      magicItemId: 'vulnerability',
+      tier: 'rare',
+      name: 'Płyta podatności · ' + damageNames[protectedType],
+      slot: 'body',
+      requiresAttunement: true,
+      unitValueGP: 0,
+      features: [
+        passive('plate-resist', 'Odporność · ' + damageNames[protectedType], {
+          damageResistances: [protectedType],
+        }),
+      ],
+      curse: { target: 'vulnerability', damage, secondDamage, value: 1, note: 'Więź z pancerzem.' },
+      description:
+        'Wariant stołowy. Odporność na jeden typ i podatność na dwa pozostałe. Zdjęcie klątwy przez MG usuwa obie podatności.',
+      tags: ['magic', 'custom', 'metal-armor'],
+    }),
+  });
+}
+const bonusBlock = (target: string, label: string, value: number, ...requiresTags: string[]) => ({
+  id: 'gear-' + target,
+  label,
+  target,
+  value,
+  requiresTags,
+  enabled: true,
+  note: '',
+});
+const enchanted = (
+  id: string,
+  name: string,
+  slot: InventoryItem['slot'],
+  tier: InventoryItem['tier'],
+  bonuses: InventoryItem['bonuses'],
+  description: string,
+  tags: string[] = [],
+  features: InventoryItem['features'] = [],
+) =>
+  item(id, name, 'magic', 1, 0, {
+    features,
+    magicItemId: id,
+    slot,
+    tier,
+    bonuses,
+    description,
+    tags: ['srd-2014', 'magic', ...tags],
+    requiresAttunement: true,
+  });
+itemCatalog.push(
+  enchanted(
+    'bracers-defense',
+    'Bracers of Defense',
+    'hands',
+    'rare',
+    [bonusBlock('ac', 'KP', 2, 'unarmored', 'no-shield')],
+    'Premia do KP wymaga braku pancerza i tarczy.',
+  ),
+  enchanted(
+    'bracers-archery',
+    'Bracers of Archery',
+    'hands',
+    'uncommon',
+    [
+      bonusBlock('weaponTraining', 'Biegłość', 1, 'bow'),
+      bonusBlock('damage', 'Obrażenia', 2, 'bow', 'ranged'),
+    ],
+    'Biegłość w krótkich i długich łukach. Ataki dystansowe nimi zadają 2 dodatkowe obrażenia.',
+  ),
+  enchanted(
+    'luckstone',
+    'Stone of Good Luck',
+    'other',
+    'uncommon',
+    [bonusBlock('checks', 'Testy cech', 1), bonusBlock('saves', 'Rzuty obronne', 1)],
+    'Premia obejmuje testy umiejętności i inicjatywę.',
+  ),
+  enchanted(
+    'boots-striding',
+    'Boots of Striding and Springing',
+    'feet',
+    'uncommon',
+    [
+      bonusBlock('minSpeed', 'Minimalny ruch', 30),
+      bonusBlock('jumpMultiplier', 'Długość skoku', 3),
+    ],
+    'Ruch pieszy co najmniej 30 stóp. Trzykrotnie dłuższy skok nadal zużywa ruch. Ograniczenia obciążenia rozstrzyga MG.',
+  ),
+  ...([1, 2, 3] as const).map((n) =>
+    enchanted(
+      'war-mage-plus-' + n,
+      'Wand of the War Mage +' + n,
+      'main-hand',
+      (['uncommon', 'rare', 'very rare'] as const)[n - 1],
+      [
+        bonusBlock('spellAttack', 'Atak czarem', n),
+        bonusBlock('spellHalfCover', 'Pomiń półosłonę', 1),
+      ],
+      'Ataki zaklęciami pomijają osłonę +2. Osłona +5 pozostaje.',
+      ['spellcaster-attunement', 'wand'],
+    ),
+  ),
+);
+const scoreItem = (
+  id: string,
+  name: string,
+  slot: InventoryItem['slot'],
+  tier: InventoryItem['tier'],
+  key: string,
+  label: string,
+  value: number,
+) =>
+  enchanted(
+    id,
+    name,
+    slot,
+    tier,
+    [bonusBlock('scoreFloor:' + key, 'Modyfikacja cechy', value)],
+    label + ' wynosi co najmniej ' + value + ' po wyposażeniu i dostrojeniu.',
+  );
+itemCatalog.push(
+  scoreItem('ogre-power', 'Gauntlets of Ogre Power', 'hands', 'uncommon', 'str', 'Siła', 19),
+  scoreItem('intellect', 'Headband of Intellect', 'head', 'uncommon', 'int', 'Inteligencja', 19),
+  scoreItem('amulet-health', 'Amulet of Health', 'neck', 'rare', 'con', 'Kondycja', 19),
+  ...(
+    [
+      ['Hill', 21, 'rare'],
+      ['Stone', 23, 'very rare'],
+      ['Frost', 23, 'very rare'],
+      ['Fire', 25, 'very rare'],
+      ['Cloud', 27, 'legendary'],
+      ['Storm', 29, 'legendary'],
+    ] as const
+  ).map(([type, value, tier]) =>
+    scoreItem(
+      'giant-' + type.toLowerCase(),
+      'Belt of ' + type + ' Giant Strength',
+      'belt',
+      tier,
+      'str',
+      'Siła',
+      value,
+    ),
+  ),
+  enchanted(
+    'dwarvenkind',
+    'Belt of Dwarvenkind',
+    'belt',
+    'rare',
+    [
+      { ...bonusBlock('scoreAdd:con', 'Modyfikacja cechy', 2), scoreCap: 20 },
+      { ...bonusBlock('skillEdge:persuasion', 'Perswazja', 1), note: 'Rozmowa z krasnoludami' },
+    ],
+    'Kondycja +2 do 20. Przewaga przy rozmowie z krasnoludami. Po dostrojeniu o świcie 50% szans na brodę. Ochrona przed trucizną, widzenie i język dotyczą postaci innych niż krasnoludy.',
+    [],
+    [
+      passive('belt-sight', 'Widzenie w ciemności', {
+        exceptRace: 'dwarf',
+        darkvision: { feet: 60, mode: 'minimum' },
+      }),
+      passive('belt-speech', 'Język', { exceptRace: 'dwarf', language: 'Dwarvish' }),
+      passive('belt-poison', 'Odporność · Trucizna', {
+        exceptRace: 'dwarf',
+        damageResistances: ['poison'],
+      }),
+      passive('belt-save', 'Przewaga na obrażenia · Trucizna', {
+        exceptRace: 'dwarf',
+        saveAdvantageDamageTypes: ['poison'],
+      }),
+      passive('belt-condition', 'Przewaga na stan · Zatrucie', {
+        exceptRace: 'dwarf',
+        advantageConditions: ['poisoned'],
+      }),
+      passive('belt-beard', 'Zmiana wyglądu', { dawnAppearance: { chance: 50, trait: 'Broda' } }),
+    ],
+  ),
+);
+itemCatalog.push(
+  item('night-goggles', 'Goggles of Night', 'magic', 1, 0, {
+    magicItemId: 'night-goggles',
+    slot: 'head',
+    tier: 'uncommon',
+    tags: ['srd-2014', 'magic'],
+    description: 'Dodają 60 stóp widzenia w ciemności, również przy braku naturalnego zasięgu.',
+    features: [
+      passive('night-sight', 'Widzenie w ciemności', { darkvision: { feet: 60, mode: 'add' } }),
+    ],
+  }),
+  enchanted(
+    'robe-eyes',
+    'Robe of Eyes',
+    'body',
+    'rare',
+    [{ ...bonusBlock('skillEdge:perception', 'Percepcja', 1), note: 'Obserwacja wzrokowa' }],
+    'Widzenie w ciemności do 120 stóp i przewaga przy obserwacji. MG rozstrzyga widzenie dookoła, niewidzialność, plan eteryczny i oślepienie światłem.',
+    [],
+    [passive('robe-sight', 'Widzenie w ciemności', { darkvision: { feet: 120, mode: 'minimum' } })],
+  ),
+  enchanted(
+    'boots-winter',
+    'Boots of the Winterlands',
+    'feet',
+    'uncommon',
+    [],
+    'Odporność na zimno. MG pomija utrudnienia od śniegu i lodu oraz uwzględnia ochronę przed niską temperaturą.',
+    [],
+    [passive('winter-cold', 'Odporność · Zimno', { damageResistances: ['cold'] })],
+  ),
+);
+function checkItem(
+  id: string,
+  name: string,
+  slot: InventoryItem['slot'],
+  skill: string,
+  note: string,
+  requiresAttunement: boolean,
+  description: string,
+  value?: number,
+) {
+  const target = (value ? 'skillPlus:' : 'skillEdge:') + skill;
+  return item(id, name, 'magic', 1, 0, {
+    magicItemId: id,
+    slot,
+    tier: 'uncommon',
+    tags: ['srd-2014', 'magic'],
+    requiresAttunement,
+    description,
+    bonuses: [{ ...bonusBlock(target, name, value ?? 1), id: 'check-' + id, note }],
+  });
+}
+itemCatalog.push(
+  checkItem(
+    'boots-elvenkind',
+    'Boots of Elvenkind',
+    'feet',
+    'stealth',
+    'Ciche poruszanie się',
+    false,
+    'Kroki są bezgłośne. Wybierz przewagę przy skradaniu wymagającym ciszy.',
+  ),
+  checkItem(
+    'cloak-elvenkind',
+    'Cloak of Elvenkind',
+    'cloak',
+    'stealth',
+    'Ukrywanie z założonym kapturem',
+    true,
+    'Założenie i zdjęcie kaptura wymaga akcji. MG rozlicza tę akcję i utrudnienie wzrokowego wykrycia przez obserwatorów.',
+  ),
+  checkItem(
+    'eyes-eagle',
+    'Eyes of the Eagle',
+    'head',
+    'perception',
+    'Obserwacja wzrokowa',
+    true,
+    'Przewaga przy testach Percepcji opartych na wzroku. Szczegóły widoczne w oddali opisuje MG.',
+  ),
+  checkItem(
+    'eyes-minute',
+    'Eyes of Minute Seeing',
+    'head',
+    'investigation',
+    'Oględziny w zasięgu 1 stopy',
+    false,
+    'Przewaga przy badaniu wzrokiem obszaru lub przedmiotu do jednej stopy.',
+  ),
+  checkItem(
+    'gloves-swimming',
+    'Gloves of Swimming and Climbing',
+    'hands',
+    'athletics',
+    'Pływanie lub wspinaczka',
+    true,
+    'Atletyka +5 przy pływaniu lub wspinaczce. Pominięcie dodatkowego kosztu ruchu rozlicza MG.',
+    5,
+  ),
+);
+for (const entry of itemCatalog) {
+  const { item, weapon, armor } = entry;
+  if (armor) item.armorProfile = armor;
+  const bonus = weapon?.attackBonus ?? Number(item.id.match(/plus-(\d)$/)?.[1] ?? 0);
+  const grade = bonus + (bonus && armor ? 1 : 0);
+  const known: Record<string, InventoryItem['tier']> = {
+    'greater-healing': 'uncommon',
+    'superior-healing': 'rare',
+    'supreme-healing': 'very rare',
+    'cloak-protection': 'uncommon',
+    'wand-magic-detection': 'uncommon',
+    'wand-magic-missiles': 'uncommon',
+    'fire-arrow': 'magic',
+    'arrow-plus-one': 'uncommon',
+  };
+  item.tier ??=
+    known[item.id] ??
+    (grade
+      ? (['common', 'uncommon', 'rare', 'very rare', 'legendary'] as const)[grade]
+      : item.magicItemId
+        ? 'rare'
+        : 'common');
+  const built = assembleItem(item, weapon, unpackItem(item, weapon));
+  entry.item = built.item;
+  if (built.weapon) entry.weapon = built.weapon;
+}
+export const catalogWeaponTags = [...new Set(itemCatalog.flatMap((c) => c.weapon?.tags ?? []))];

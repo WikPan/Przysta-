@@ -1,8 +1,10 @@
+import { ArcaneSigil } from './ArcaneSigil';
 import { ancestryCasting } from '../shared/ancestry';
 import { QuickUtilities } from './QuickUtilities';
+import { PanelGrip } from './TableTools';
 import { invocationFor } from '../shared/invocation-spells';
 import { useEffect, useState } from 'react';
-import { BookOpen, Sword, X, Zap } from 'lucide-react';
+import { BookOpen, X, Zap } from 'lucide-react';
 import { attackBonus, signed, spellAttack } from '../shared/characters';
 import type { RollMode } from '../shared/model';
 import type { Session } from './useSession';
@@ -52,6 +54,7 @@ export function QuickActionDock({
       <div className="quick-dock-heading">
         <Zap size={16} />
         <strong>Szybkie akcje</strong>
+        <PanelGrip />
         <button className="icon-button" aria-label="Zamknij szybkie akcje" onClick={close}>
           <X size={16} />
         </button>
@@ -99,7 +102,12 @@ export function QuickActionDock({
                 .filter((w) => c.pinned.includes(`weapon:${w.id}`))
                 .map((w) => (
                   <div className="quick-action" key={w.id}>
-                    <Sword size={15} />
+                    <ArcaneSigil
+                      identity={w.id}
+                      motif={/kostur|staff/i.test(w.name) ? 'staff' : w.ranged ? 'arrow' : 'sword'}
+                      label={w.name}
+                      tag="gold"
+                    />
                     <div>
                       <strong>{w.name}</strong>
                       <small>

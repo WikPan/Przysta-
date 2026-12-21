@@ -6,8 +6,8 @@ import { disabledConditions, feetDistance } from '../shared/combat.js';
 export function offerOpportunity(
   state: Campaign,
   id: string,
-  from: { x: number; y: number },
-  to: { x: number; y: number },
+  from: { x: number; y: number; altitude?: number },
+  to: { x: number; y: number; altitude?: number },
   cost: number,
   airborne = false,
 ) {
@@ -60,7 +60,14 @@ export function offerOpportunity(
           c.progression?.feats.includes('polearm-master') &&
           ['glaive', 'halberd', 'pike', 'quarterstaff', 'spear'].includes(polearmKind(w))
         ) {
-          const point = polearmEntry(t, from, to, (range / 5) * state.scene.grid.size);
+          const vertical = Math.abs((t.altitude ?? 0) - (from.altitude ?? 0));
+          if (vertical > range || from.altitude !== to.altitude) return null;
+          const point = polearmEntry(
+            t,
+            from,
+            to,
+            (Math.sqrt(range * range - vertical * vertical) / 5) * state.scene.grid.size,
+          );
           if (point) return { w, point };
         }
         return null;
@@ -74,7 +81,7 @@ export function offerOpportunity(
             actorId: c.id,
             targetId: id,
             weaponId: choice.w.id,
-            from: { x: choice.point.x, y: choice.point.y },
+            from: { x: choice.point.x, y: choice.point.y, altitude: from.altitude },
           },
         ]
       : [];
@@ -83,7 +90,7 @@ export function offerOpportunity(
   state.combat.opportunities = windows;
   state.combat.pendingMovement = {
     actorId: id,
-    from: { x: from.x, y: from.y },
+    from: { x: from.x, y: from.y, altitude: from.altitude },
     to,
     cost,
     airborne,

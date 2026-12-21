@@ -185,7 +185,19 @@ export function RollAnimation({ session }: { session: Session }) {
           c.ownerId === snapshot.me.id &&
           (c.id === entry.roll?.review?.actorId || c.name === entry.author),
       );
-    const visible = fresh.filter(isVisible);
+    const visible = fresh.filter((entry) => {
+      const id = entry.roll?.review?.actorId ?? entry.actors?.[0];
+      const token = snapshot.scene.tokens.find((t) => t.id === id);
+      return (
+        isVisible(entry) &&
+        !(
+          token?.kind === 'creature' &&
+          !token.summoned &&
+          (token.ownerId === null ||
+            snapshot.people.some((p) => p.role === 'dm' && p.id === token.ownerId))
+        )
+      );
+    });
     setQueue((prior) => {
       const retained = prior
         .filter(isVisible)

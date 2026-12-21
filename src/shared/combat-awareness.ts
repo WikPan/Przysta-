@@ -98,6 +98,13 @@ export function flankingAlly(s: Table, attackerId: string, targetId: string) {
       opposite(attacker, t, target, s.scene.grid.size),
   );
 }
+export function rogueLevel(c: Character) {
+  return c.progression
+    ? (c.progression.classes.find((cl) => cl.classId === 'rogue')?.level ?? 0)
+    : /^(rogue|łotrzyk)$/i.test(c.className.trim())
+      ? c.level
+      : 0;
+}
 export function sneakEligibility(
   s: Table,
   c: Character,
@@ -105,7 +112,7 @@ export function sneakEligibility(
   targetId: string,
   mode: RollMode,
 ) {
-  const rogue = c.progression?.classes.find((cl) => cl.classId === 'rogue')?.level ?? 0,
+  const rogue = rogueLevel(c),
     turn = `${s.combat.round}:${s.combat.currentId}`,
     ally = nearbyAlly(s, c.id, targetId);
   if (!rogue) return { ok: false, reason: 'Brak Sneak Attack.' };

@@ -54,7 +54,7 @@ export function submitManaged(
   if (
     person.role !== 'dm' &&
     state.settings.actionApproval !== false &&
-    ['resource', 'wildShape'].includes(input.kind)
+    ['resource', 'wildShape', 'calling', 'transformation'].includes(input.kind)
   ) {
     const c = ownCharacter(state, person, input.characterId);
     manageCharacter(structuredClone(state), person, input, () => 1);
@@ -62,9 +62,13 @@ export function submitManaged(
       state,
       person,
       c.id,
-      input.kind === 'wildShape'
-        ? `Wild Shape · ${input.classId === 'revert' ? 'powrót' : (beastForms.find((f) => f.id === input.classId)?.name ?? input.classId)}`
-        : (c.resources.find((r) => r.id === input.resourceId)?.name ?? input.resourceId),
+      input.kind === 'calling' || input.kind === 'transformation'
+        ? (input.kind === 'calling' ? 'Przywołanie' : 'Przemiana') +
+            ' · ' +
+            c.inventory.find((i) => i.id === input.targetId)?.name
+        : input.kind === 'wildShape'
+          ? `Wild Shape · ${input.classId === 'revert' ? 'powrót' : (beastForms.find((f) => f.id === input.classId)?.name ?? input.classId)}`
+          : (c.resources.find((r) => r.id === input.resourceId)?.name ?? input.resourceId),
       input.requestId,
       { event: 'character:manage', payload: input },
     );
@@ -103,6 +107,7 @@ export function submitAction(
   if (
     person.role !== 'dm' &&
     (state.settings.actionApproval !== false ||
+      input.key === 'scene-stone' ||
       (input.key === 'animate-dead' && input.fictionalCorpse)) &&
     ['weapon', 'spell', 'special', 'item'].includes(input.kind)
   ) {
@@ -131,7 +136,11 @@ export function submitAction(
             c.spells.find((s) => s.id === input.key)?.name ??
             c.weapons.find((w) => w.id === input.key)?.name ??
             c.inventory.find((i) => i.id === input.key)?.name ??
-            input.key),
+            (input.key === 'scene-stone'
+              ? 'Rzut kamieniem z otoczenia'
+              : input.key === 'fall'
+                ? 'Upadek · ' + input.fallFeet + ' stóp'
+                : input.key)),
       at: new Date().toISOString(),
       input,
     });
@@ -148,7 +157,7 @@ function markAutomatic(state: Campaign, id: string, cover = 0) {
       e.action.automatic = true;
       if (e.action.sourceType === 'spell' && e.action.targets?.length === 0)
         e.action.targets = [{ id: e.action.characterId, applied: false, checkId: null }];
-      e.action.coverBonus = cover;
+      e.action.coverBonus = e.action.ignoreHalfCover && cover === 2 ? 0 : cover;
     }
 }
 function mayReact(state: Campaign, entry: ChatEntry) {
@@ -350,6 +359,7 @@ export function resumeAutomatic(state: Campaign, d20: () => number, die: (s: num
             targetId: target.id,
           }),
           d20,
+          die,
         );
         action.outcome = 'applied';
       } catch (error) {

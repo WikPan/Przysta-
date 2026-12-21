@@ -99,7 +99,7 @@ test('player explicitly selects Dao wrath and Crusher, and DM approval applies t
     await expect(composer.getByRole('checkbox', { name: /Genie’s Wrath/ })).not.toBeChecked();
     await composer.getByRole('checkbox', { name: /Genie’s Wrath/ }).check();
     await composer.getByLabel('Kierunek Crusher', { exact: true }).selectOption('east');
-    await composer.getByLabel('Promienie: Cel Crusher', { exact: true }).fill('1');
+    await composer.locator('.target-grid button').filter({ hasText: 'Cel Crusher' }).click();
     await mkdir('artifacts', { recursive: true });
     await guest.screenshot({ path: 'artifacts/09-crusher-dao.png', animations: 'disabled' });
     await composer.getByRole('button', { name: /Potwierdź zaklęcie/ }).click();

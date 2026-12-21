@@ -1,3 +1,4 @@
+import { impactSchema } from './combat.js';
 import { personalRequestSchema } from './personal-characters.js';
 import { drawingSchema, shopSchema } from './table-tools.js';
 import { z } from 'zod';
@@ -54,6 +55,11 @@ export const tokenSchema = z.object({
   footprint: z.number().min(0.5).max(4).optional(),
   visualScale: z.number().min(0.4).max(4).optional(),
   flying: z.boolean().optional(),
+  naturalFlight: z.boolean().optional(),
+  altitude: z.number().int().min(0).max(5000).optional(),
+  declaredSize: z.enum(['tiny', 'small', 'medium', 'large', 'huge', 'gargantuan']).optional(),
+  concentrating: z.boolean().optional(),
+  summoned: z.boolean().optional(),
   vitals: z
     .object({ state: z.enum(['alive', 'unconscious', 'dead']), tempHP: z.number() })
     .optional(),
@@ -101,8 +107,10 @@ export const chatSchema = z.object({
     .object({
       characterId: z.string(),
       sourceId: z.string(),
+      attackTags: z.array(z.string()).optional(),
       sourceType: z.enum(['weapon', 'spell']),
       melee: z.boolean().optional(),
+      ignoreHalfCover: z.boolean().optional(),
       ignoreCover: z.boolean().optional(),
       rangeDisadvantage: z.boolean().optional(),
       savageAttacker: z.boolean().optional(),
@@ -158,6 +166,8 @@ export const chatSchema = z.object({
       automatic: z.boolean().optional(),
       waitingReactions: z.boolean().optional(),
       coverBonus: z.number().optional(),
+      curseItemId: z.string().max(80).optional(),
+      impacts: z.array(impactSchema).max(2).optional(),
       magical: z.boolean().optional(),
       outcome: z.enum(['hit', 'miss', 'save', 'applied', 'cancelled']).optional(),
     })

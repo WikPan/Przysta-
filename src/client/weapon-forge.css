@@ -1,0 +1,547 @@
+.weapon-forge {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: grid;
+  grid-template-columns: clamp(264px, 23vw, 400px) minmax(480px, 1fr) clamp(282px, 24vw, 404px);
+  grid-template-rows: 58px minmax(0, 1fr);
+  background: #12171f;
+  color: #e3e8ef;
+  font:
+    14px/1.45 'Segoe UI',
+    sans-serif;
+  overflow: auto;
+  color-scheme: dark;
+  --edge: #354051;
+  --gold: #e6bf82;
+}
+.weapon-forge > header,
+.wf-root,
+.wf-node,
+.weapon-forge button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.weapon-forge > header {
+  grid-column: 1/-1;
+  padding: 0 22px;
+  background: #1a212b;
+  border-bottom: 1px solid var(--edge);
+  color: var(--gold);
+  font-size: 18px;
+}
+.weapon-forge > header span {
+  font-size: 13px;
+  color: #99a9bf;
+  margin-left: 12px;
+}
+.weapon-forge button {
+  border: 1px solid var(--edge);
+  background: #222c39;
+  border-radius: 7px;
+  padding: 7px;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  line-height: 1.25;
+}
+.weapon-forge button:hover:not(:disabled),
+.weapon-forge button:focus-visible {
+  border-color: var(--gold);
+  background: #343e4a;
+}
+.weapon-forge button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.weapon-forge > header button,
+.wf-node > button:last-child {
+  margin-left: auto;
+}
+.weapon-forge > aside,
+.weapon-forge > main {
+  padding: 18px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #485469 transparent;
+}
+.weapon-forge > main {
+  padding: 20px clamp(14px, 1.7vw, 42px);
+  border-inline: 1px solid var(--edge);
+  background:
+    radial-gradient(#37425160 1px, transparent 1px) 0 0/18px 18px,
+    #10151c;
+}
+.weapon-forge h3 {
+  margin: 0 0 14px;
+  text-transform: uppercase;
+  letter-spacing: 1.8px;
+  font-size: 12px;
+  color: var(--gold);
+}
+.weapon-forge summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 10px 0;
+}
+.weapon-forge > aside details {
+  border-top: 1px solid var(--edge);
+  padding-bottom: 8px;
+}
+.weapon-forge button[draggable] {
+  width: 100%;
+  margin: 2px 0;
+  cursor: grab;
+  gap: 3px;
+  font-size: 13px;
+}
+.weapon-forge button[draggable] svg {
+  color: #7c94ab;
+  flex: none;
+}
+.wf-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 6px;
+}
+.weapon-forge > aside details:nth-of-type(2) .wf-grid,
+.weapon-forge > aside details:nth-of-type(4) .wf-grid {
+  grid-template-columns: repeat(3, 1fr);
+}
+.weapon-forge input:not([type='checkbox']),
+.weapon-forge select,
+.weapon-forge textarea {
+  color: #edf2fa;
+  width: 100%;
+  min-width: 0;
+  background: #10151c;
+  border: 1px solid #3b495d;
+  border-radius: 6px;
+  padding: 8px;
+  font: inherit;
+}
+.weapon-forge > aside label {
+  display: block;
+  color: #a6bad1;
+  font-size: 13px;
+  margin: 12px 0;
+}
+.weapon-forge > aside label > * {
+  margin-top: 5px;
+}
+.weapon-forge p,
+.weapon-forge small {
+  color: #a8bbce;
+  display: block;
+  margin: 4px 0 12px;
+}
+.weapon-forge h2,
+.weapon-forge h4 {
+  margin: 10px 0;
+  color: var(--gold);
+  overflow-wrap: anywhere;
+}
+.wf-root {
+  background: linear-gradient(125deg, #473526, #242738);
+  border: 1px solid #b08a54;
+  color: #f0cb91;
+  box-shadow: 0 6px 24px #0004;
+  border-radius: 12px;
+  padding: 14px;
+  min-height: 84px;
+  flex-direction: column;
+  text-align: center;
+  justify-content: center;
+  grid-column: 2;
+  grid-row: 1;
+  overflow-wrap: anywhere;
+  position: relative;
+}
+.wf-branches,
+.wf-power {
+  display: grid;
+  grid-template-columns: 30% 30% 30%;
+  justify-content: space-between;
+  align-items: center;
+  position: relative;
+  isolation: isolate;
+}
+.wf-branches {
+  margin-top: 30px;
+}
+.wf-branches:has(.wf-branch):before,
+.wf-power:before {
+  content: '';
+  position: absolute;
+  left: 15%;
+  width: 70%;
+  height: 2px;
+  top: 50%;
+  background: #937951;
+  z-index: -1;
+}
+.wf-branches:not(:has(.wf-branch:nth-child(3))):before {
+  width: 35%;
+}
+.wf-branches.wf-empty {
+  display: flex;
+  justify-content: center;
+}
+.wf-empty .wf-root {
+  width: min(380px, 100%);
+  min-height: 160px;
+  border-style: dashed;
+}
+.weapon-forge .wf-branch,
+.weapon-forge .wf-placeholder {
+  min-height: 56px;
+  justify-content: center;
+  padding: 10px;
+  font-size: 13px;
+}
+.weapon-forge .vacant {
+  background: #151c26;
+  color: #a6bbce;
+  border-style: dashed;
+  border-color: #516072;
+}
+.wf-tree {
+  position: relative;
+  isolation: isolate;
+  padding: 1px 0;
+}
+.wf-tree:before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 40px;
+  left: 50%;
+  width: 2px;
+  background: #4f747d;
+  z-index: -1;
+}
+.wf-tree > .wf-node,
+.wf-tree > details {
+  background: #1b2431;
+  border: 1px solid #384960;
+  border-radius: 10px;
+  margin-top: 24px;
+  padding: 8px 14px;
+  flex-wrap: wrap;
+}
+.wf-tree > .wf-node select {
+  flex: 1;
+}
+.wf-tree > button {
+  margin: auto;
+  justify-content: center;
+}
+.wf-dice-network {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  position: relative;
+  padding-top: 47px;
+  align-items: start;
+  justify-items: center;
+}
+.wf-dice-network > svg {
+  position: absolute;
+  top: -1px;
+  width: 100%;
+  height: 49px;
+  color: #719698;
+  z-index: -1;
+}
+.wf-node.wf-die {
+  flex-direction: column;
+  position: relative;
+  gap: 26px;
+  max-width: 96%;
+  cursor: pointer;
+}
+.wf-die:before {
+  content: '';
+  position: absolute;
+  top: 20px;
+  bottom: 8px;
+  width: 2px;
+  background: #66818b;
+  z-index: -1;
+}
+.wf-die > div,
+.wf-hub,
+.wf-cast {
+  background: #1c2736;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #425466;
+  border-radius: 10px;
+}
+.wf-die > div button,
+.wf-hub button {
+  padding: 5px;
+  border: 0;
+  background: transparent;
+  gap: 4px;
+}
+.weapon-forge .wf-die input:not([type='checkbox']) {
+  width: 47px;
+  padding: 5px;
+}
+.wf-selected > div,
+.wf-drag .wf-root,
+.wf-power.active .wf-hub,
+.wf-selected .wf-type {
+  border-color: #69c6bd;
+  box-shadow: 0 0 0 2px #69c6bd20;
+}
+.wf-power {
+  margin: 28px auto;
+  grid-template-columns: 34% 30% 28%;
+}
+.wf-power:before {
+  background: #516c80;
+}
+.wf-power.active:before {
+  background: #71b9ae;
+}
+.wf-power > *,
+.wf-hub button {
+  min-width: 0;
+  font-size: 13px;
+}
+.wf-hub {
+  justify-content: center;
+  padding: 7px 3px;
+}
+.wf-hub button:first-child {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.wf-cast,
+.weapon-forge .wf-pool {
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  width: 100%;
+  text-align: center;
+}
+.weapon-forge .wf-power small {
+  margin: 0;
+  font-size: 12px;
+}
+.weapon-forge .wf-pool {
+  background: #1e3036;
+  border-color: #395863;
+  color: #9bdacb;
+}
+.wf-stats {
+  border: 1px solid #344556;
+  padding: 12px;
+  border-radius: 10px;
+  background: #18212c;
+  margin: 12px 0;
+}
+.wf-stats h3 {
+  margin: 0;
+}
+.wf-stats h2 {
+  font-size: 17px;
+}
+.wf-stats button.wf-jump {
+  font-size: 12px;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 4px;
+}
+.wf-stats .wf-jump[aria-pressed='true'] {
+  color: #a1e2d7;
+  border-color: #599d94;
+}
+.wf-type,
+.wf-tags small {
+  padding: 4px 8px;
+  background: #30425a;
+  color: #c3d6ed;
+  border-radius: 6px;
+}
+.wf-type.fire {
+  background: #5b3025;
+  color: #ffb489;
+}
+.wf-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.wf-tags small {
+  margin: 0;
+}
+.weapon-forge > aside section {
+  padding: 12px;
+  background: #1d2633;
+  border-radius: 8px;
+  margin-top: 16px;
+}
+.weapon-forge > aside:last-child {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.wf-overview {
+  overflow: auto;
+  scrollbar-width: thin;
+  padding-right: 6px;
+}
+.wf-overview label {
+  margin: 6px 0 !important;
+}
+.wf-overview p,
+.wf-overview small {
+  margin-bottom: 5px;
+}
+.weapon-forge .wf-overview section {
+  margin-top: 10px;
+  padding: 8px 12px;
+}
+.wf-overview h4 {
+  margin: 4px 0;
+}
+.weapon-forge footer {
+  margin-top: auto;
+  flex: none;
+  padding: 14px 0 18px;
+  background: #12171f;
+}
+.weapon-forge footer button {
+  background: #e5bf85;
+  color: #151c26;
+  width: 100%;
+  font-size: 13px;
+  font-weight: 700;
+  justify-content: center;
+  padding: 12px 4px;
+}
+.weapon-forge footer button:hover:not(:disabled) {
+  background: #f6d69d;
+}
+.weapon-forge [role='status'] {
+  color: #ffc494;
+}
+
+.weapon-forge .wf-die .wf-type {
+  padding: 9px 16px;
+  justify-content: center;
+  margin: 0;
+  min-width: 120px;
+}
+.weapon-forge .wf-die .wf-type.fire {
+  background: #472b22;
+  border-color: #ac6031;
+  color: #ffb68a;
+}
+.weapon-forge .wf-die .wf-type.cold {
+  background: #193952;
+  color: #a4dbff;
+}
+.weapon-forge > aside .wf-group {
+  margin: 0;
+  padding: 12px 0;
+  background: none;
+  border-top: 1px solid #303c4d;
+  border-radius: 0;
+}
+.wf-group > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.wf-group > div:first-child button {
+  background: none;
+  border: none;
+  padding: 0;
+  gap: 5px;
+  font-weight: 600;
+}
+.wf-group button[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+.wf-filter {
+  position: relative;
+  width: 43%;
+}
+.wf-filter svg {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  color: #7790ae;
+}
+.weapon-forge .wf-filter input:not([type='checkbox']) {
+  padding: 5px 5px 5px 25px;
+  font-size: 12px;
+}
+.wf-palette {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
+  gap: 5px;
+  max-height: 162px;
+  overflow: auto;
+  scrollbar-width: thin;
+  margin-top: 8px;
+}
+.wf-group:last-child .wf-palette {
+  max-height: 300px;
+}
+.weapon-forge .wf-palette button[draggable] {
+  margin: 0;
+  padding: 6px;
+  min-height: 50px;
+  justify-content: center;
+  flex-direction: column;
+  text-align: center;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.weapon-forge .wf-palette button[draggable] svg {
+  color: #d1b188;
+}
+.weapon-forge .wf-palette button[draggable]:hover {
+  border-color: #d1b188;
+}
+.weapon-forge .wf-palette button[draggable] span {
+  max-width: 100%;
+  hyphens: auto;
+}
+.weapon-forge .wf-overview .wf-tags {
+  max-height: 125px;
+  overflow: auto;
+}
+.weapon-forge .wf-overview .wf-tags small {
+  margin: 0;
+}
+.weapon-forge .wf-overview > h4 {
+  margin-top: 10px;
+}
+.weapon-forge .wf-cast select {
+  padding: 6px;
+}
+@media (max-width: 1380px) {
+  .wf-group:first-of-type .wf-palette,
+  .wf-group:last-child .wf-palette {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.wf-stats .wf-jump b {
+  white-space: nowrap;
+}
+.wf-overview section {
+  scroll-margin: 10px;
+}
+.weapon-forge .wf-power .wf-pool small {
+  line-height: 1.3;
+}

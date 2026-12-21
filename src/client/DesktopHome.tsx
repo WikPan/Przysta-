@@ -112,7 +112,7 @@ export function DesktopHome() {
     {
       kind: 'item',
       name: 'Przedmioty',
-      text: 'Broń, mikstury, ekwipunek i magiczne znaleziska.',
+      text: 'Kuźnia broni, mikstury i magiczne znaleziska.',
       icon: Boxes,
     },
     {

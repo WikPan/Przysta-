@@ -1,0 +1,197 @@
+.weapon-forge .rule-builder,
+.item-editor .rule-builder {
+  grid-column: 1/-1;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #53678375;
+  background: #151c27;
+  border-radius: 11px;
+  color: #e3eaf7;
+  font:
+    13px/1.45 'Segoe UI',
+    sans-serif;
+  container-type: inline-size;
+}
+.rule-builder > strong,
+.rule-builder button,
+.rule-toolbar,
+.rule-builder .rule-toolbar label,
+.rule-builder .rule-step label,
+.rule-presets,
+.rule-tags,
+.rule-tags > div,
+.rule-dice {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.rule-builder > strong {
+  font-size: 15px;
+}
+.rule-builder > strong small {
+  margin-left: auto;
+  color: #99b2ce;
+}
+.rule-builder p {
+  margin: 6px 0 10px;
+  color: #b1c2db;
+  font-size: 12px;
+}
+.rule-builder .rule-presets,
+.rule-builder .rule-tags,
+.rule-dice {
+  flex-wrap: wrap;
+}
+.rule-builder button,
+.rule-builder input:not([type='checkbox']),
+.rule-builder select {
+  font: inherit;
+  border: 1px solid #42526b;
+  background: #242f40;
+  color: #eff4ff;
+  border-radius: 6px;
+  padding: 7px 10px;
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+}
+.rule-builder button:hover,
+.rule-builder button:focus-visible {
+  border-color: #a1c6ff;
+}
+.rule-builder button:disabled {
+  opacity: 0.5;
+}
+.rule-builder .rule-presets button:first-child {
+  color: #ffc795;
+  background: #442f27;
+  border-color: #985937;
+}
+.rule-builder .rule-presets button + button {
+  color: #89dcd3;
+}
+.rule-builder summary,
+.combat-hud .item-rule-state summary {
+  cursor: pointer;
+  padding: 6px 0;
+  color: #c0d7fa;
+}
+.rule-builder .rule-chain {
+  display: grid;
+  grid-template-columns: 100%;
+  margin-top: 10px;
+  background: #1a2535;
+  border-radius: 9px;
+  border: 1px solid #435572;
+  overflow: hidden;
+  padding: 0;
+}
+.rule-builder .rule-toolbar {
+  background: #202d41;
+  padding: 6px 10px;
+}
+.rule-builder .rule-toolbar label {
+  font-weight: 600;
+  flex: 1;
+}
+.rule-builder .rule-toolbar button {
+  padding: 6px;
+}
+.rule-builder .rule-step {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 10px;
+  border-top: 1px solid #374456;
+}
+.rule-step > b {
+  padding: 6px 0;
+  text-align: center;
+  border-radius: 5px;
+  background: #364765;
+  color: #cbdfff;
+}
+.rule-step:nth-child(3) > b {
+  color: #e0c3ff;
+  background: #453557;
+}
+.rule-step:nth-child(4) > b {
+  color: #ffc394;
+  background: #50372a;
+}
+.rule-step:nth-child(5) > b {
+  color: #97edd3;
+  background: #25433e;
+}
+.rule-builder .rule-step label {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.rule-builder .rule-step select {
+  width: 100%;
+}
+.rule-builder .rule-step .rule-dice {
+  margin-top: 6px;
+}
+.rule-builder .rule-step .rule-dice select {
+  width: auto;
+  flex: 1 0 56px;
+}
+.rule-builder .rule-step .rule-dice select:last-child {
+  flex-basis: 128px;
+}
+.rule-builder .rule-dice input[type='number'] {
+  width: 60px;
+}
+.rule-builder .rule-tags {
+  padding: 6px 0 12px;
+  gap: 4px;
+}
+.rule-builder .rule-tags button {
+  font-size: 12px;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+}
+.rule-builder .rule-tags input {
+  width: 115px;
+  font-size: 12px;
+  padding: 4px 7px;
+  cursor: text;
+}
+.rule-builder .rule-tags button[aria-pressed='true'] {
+  color: #a1ffdb;
+  background: #22493f;
+  border-color: #66cfad;
+}
+.rule-builder .rule-tags button[aria-pressed='true']:before {
+  content: '✓';
+}
+.rule-builder .rule-preview,
+.inventory-item .rule-preview {
+  background: #152f33;
+  color: #9be2d1;
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.combat-hud .item-rule-state {
+  padding: 2px 6px;
+  font-size: 11px;
+  color: #add2d2;
+}
+.combat-hud .item-rule-state b {
+  color: #7ed9bd;
+  float: right;
+}
+@container (max-width:410px) {
+  .rule-builder .rule-step {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+  .rule-step > b {
+    padding: 2px 6px;
+    justify-self: start;
+  }
+}

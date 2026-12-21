@@ -1,3 +1,4 @@
+import { abilityScore } from './character-extras.js';
 import { ancestrySpells } from './ancestry.js';
 import {
   classIds,
@@ -464,6 +465,7 @@ export const invocations = [
   'One with Shadows',
   'Otherworldly Leap',
   'Repelling Blast',
+  'Grasp of Hadar',
   'Sculptor of Flesh',
   'Sign of Ill Omen',
   'Thief of Five Fates',
@@ -635,7 +637,7 @@ export function buildResources(c: Character): ResourcePool[] {
   };
   const level = (id: ClassId) => classLevel(c, id),
     p = c.progression!,
-    cha = Math.max(1, modifier(c.abilities.cha));
+    cha = Math.max(1, modifier(abilityScore(c, 'cha')));
   const barb = level('barbarian'),
     fighter = level('fighter'),
     monk = level('monk'),
@@ -765,7 +767,7 @@ export function buildResources(c: Character): ResourcePool[] {
     add(
       'unleash-incarnation',
       'Unleash Incarnation',
-      Math.max(1, modifier(c.abilities.con)),
+      Math.max(1, modifier(abilityScore(c, 'con'))),
       'long',
       'free',
       'Dodatkowy atak z pozycji echa; warunki i pozycję potwierdza DM.',

@@ -1,3 +1,4 @@
+import { abilityScore } from '../shared/character-extras.js';
 import { targetCount } from '../shared/combat.js';
 import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
@@ -86,7 +87,7 @@ export function storeSpell(
     slotLevel: input.slotLevel,
     saveDC: spellDC(caster, spell),
     attackBonus: spellAttack(caster, spell),
-    abilityModifier: modifier(caster.abilities[spellCastingAbility(caster, spell)]),
+    abilityModifier: modifier(abilityScore(caster, spellCastingAbility(caster, spell))),
     casterName: caster.name,
     casterLevel: caster.level,
   };

@@ -1,7 +1,7 @@
 import { magicStoreSchema } from '../shared/magic-items.js';
 import { storeSpell } from './magic-items.js';
 import { SESSION_PROTOCOL } from '../shared/connection-diagnostics.js';
-import packageInfo from '../../package.json';
+import packageInfo from '../../package.json' with { type: 'json' };
 import { playerCommandSchema } from '../shared/players.js';
 import { managePlayers } from './players.js';
 import { personalSubmitSchema, personalDecisionSchema } from '../shared/personal-characters.js';
@@ -32,7 +32,9 @@ import {
   type Identity,
   type Snapshot,
 } from '../shared/model.js';
+import { spendMovement } from './combat-rules.js';
 import { CampaignEngine, RuleError } from './campaign.js';
+import { canControl, tokenSchema } from '../shared/model.js';
 import { openStorage } from './storage.js';
 import { combatCommand, combatCommandSchema } from './combat-actions.js';
 import { manageSchema } from './character-management.js';
@@ -141,6 +143,8 @@ export async function createApp(options: {
                     state: c.lifeState ?? (c.hp.current ? 'alive' : 'unconscious'),
                     tempHP: c.hp.temp,
                   },
+                  concentrating: !!c.concentration,
+                  summoned: !!c.summon,
                 }
               : {}),
           };
@@ -254,7 +258,12 @@ export async function createApp(options: {
       }
   };
 
-  app.get('/api/health', async () => ({ ok: true, app:'przystan', version: packageInfo.version, protocol:SESSION_PROTOCOL }));
+  app.get('/api/health', async () => ({
+    ok: true,
+    app: 'przystan',
+    version: packageInfo.version,
+    protocol: SESSION_PROTOCOL,
+  }));
   app.get('/api/local-session', async (request, reply) => {
     const address = request.raw.socket.remoteAddress;
     const local = address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
@@ -393,7 +402,13 @@ export async function createApp(options: {
   });
 
   io.use((socket, next) => {
-    if(socket.handshake.auth?.protocol!==undefined && socket.handshake.auth.protocol!==SESSION_PROTOCOL) return next(new Error('Niezgodny protokół połączenia. Uruchom tę samą wersję Przystani co DM.'));
+    if (
+      socket.handshake.auth?.protocol !== undefined &&
+      socket.handshake.auth.protocol !== SESSION_PROTOCOL
+    )
+      return next(
+        new Error('Niezgodny protokół połączenia. Uruchom tę samą wersję Przystani co DM.'),
+      );
     const parsed = authSchema.safeParse(socket.handshake.auth);
     const person = parsed.success ? engine.identity(parsed.data.credential) : undefined;
     if (!person) return next(new Error('Zaproszenie jest nieprawidłowe. Poproś DM-a o nowy link.'));
@@ -515,6 +530,63 @@ export async function createApp(options: {
       4,
     );
     handle(
+      'token:formation',
+      z.object({
+        requestId: z.string().uuid(),
+        members: z
+          .array(z.object({ id: z.string(), revision: z.number().int() }))
+          .min(1)
+          .max(100),
+        dx: z.number().int().min(-500).max(500),
+        dy: z.number().int().min(-500).max(500),
+      }),
+      (input) => engine.formation(person, input.requestId, input.members, input.dx, input.dy),
+      true,
+      5,
+    );
+    handle(
+      'token:form',
+      z.object({
+        requestId: z.string().uuid(),
+        tokenId: z.string(),
+        naturalFlight: z.boolean().optional(),
+        altitude: tokenSchema.shape.altitude,
+        declaredSize: tokenSchema.shape.declaredSize.nullable(),
+      }),
+      (input) =>
+        engine.characterCommand(person, input.requestId, (state) => {
+          const token = state.scene.tokens.find((t) => t.id === input.tokenId);
+          const card = state.characters.find((c) => c.id === input.tokenId);
+          if (
+            !token ||
+            !card ||
+            !canControl(person, token) ||
+            (person.role !== 'dm' && card.ownerId !== person.id)
+          )
+            throw new RuleError('Wybierz własną postać.');
+          if (input.naturalFlight !== undefined || input.altitude !== undefined) {
+            const natural = input.naturalFlight ?? token.naturalFlight;
+            const altitude =
+              input.altitude ?? (natural || card.flight.active ? (token.altitude ?? 0) : 0);
+            if (altitude && !natural && !card.flight.active)
+              throw new RuleError('Najpierw włącz lot.');
+            if (state.combat.pendingMovement) throw new RuleError('Najpierw rozlicz reakcje.');
+            if (altitude !== (token.altitude ?? 0)) {
+              const next = { x: token.x, y: token.y, altitude };
+              if (spendMovement(state, token.id, token, next)) {
+                if (!token.flying) token.naturalFlight = true;
+              } else token.altitude = altitude;
+              token.revision++;
+            }
+            if (!state.combat.pendingMovement) token.naturalFlight = natural;
+          }
+          if (input.declaredSize !== undefined)
+            token.declaredSize = input.declaredSize ?? undefined;
+        }),
+      true,
+      8,
+    );
+    handle(
       'scene:grid',
       gridSchema,
       async (input) => {
@@ -579,7 +651,16 @@ export async function createApp(options: {
       true,
       15,
     );
-    handle('magic-item:store', magicStoreSchema, (input) => engine.characterCommand(person,input.requestId,(state)=>storeSpell(state,person,input)),true,6);
+    handle(
+      'magic-item:store',
+      magicStoreSchema,
+      (input) =>
+        engine.characterCommand(person, input.requestId, (state) =>
+          storeSpell(state, person, input),
+        ),
+      true,
+      6,
+    );
     handle(
       'library:command',
       libraryCommandSchema,
@@ -701,7 +782,7 @@ export async function createApp(options: {
       combatCommandSchema,
       (input) =>
         engine.characterCommand(person, input.requestId, (state, d20, die) => {
-          combatCommand(state, person, input, d20);
+          combatCommand(state, person, input, d20, die);
           resumeAutomatic(state, d20, die);
         }),
       true,

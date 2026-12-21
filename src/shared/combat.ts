@@ -1,5 +1,25 @@
 import { z } from 'zod';
 
+export const impactSchema = z.object({
+  condition: z.enum([
+    'burning',
+    'poisoned',
+    'prone',
+    'paralyzed',
+    'stunned',
+    'blinded',
+    'frightened',
+    'restrained',
+    'charmed',
+    'deafened',
+    'incapacitated',
+    'unconscious',
+  ]),
+  ability: z.enum(['none', 'str', 'dex', 'con', 'int', 'wis', 'cha']),
+  dc: z.number().int().min(1).max(40),
+  rounds: z.number().int().min(1).max(600),
+  repeat: z.boolean(),
+});
 export const conditionNames = {
   blinded: 'Oślepienie',
   charmed: 'Zauroczenie',
@@ -17,6 +37,7 @@ export const conditionNames = {
   unconscious: 'Nieprzytomność',
   haste: 'Haste',
   lethargy: 'Osłabienie po Haste',
+  resistance: 'Odporność z mikstury',
   burning: 'Podpalenie',
   blessed: 'Bless',
   hexed: 'Hex',
@@ -60,7 +81,11 @@ export const targetingSchema = z.object({
 });
 export type Targeting = z.infer<typeof targetingSchema>;
 export const defaultTargeting = () => targetingSchema.parse({});
-export const pointSchema = z.object({ x: z.number().finite(), y: z.number().finite() });
+export const pointSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  altitude: z.number().min(0).max(5000).optional(),
+});
 export const areaSchema = pointSchema.extend({
   angle: z
     .number()
@@ -82,6 +107,7 @@ export type CastIntent = {
   slotSource?: 'spellcasting' | 'pact' | 'item' | 'invocation' | 'ancestry';
   itemId?: string;
   metamagic?: import('./magic.js').Metamagic;
+  offhand?: boolean;
   polearmBonus?: boolean;
   maneuver?: string;
   repelAll?: boolean;
@@ -98,11 +124,15 @@ const actorSchema = z.object({
   reaction: z.boolean(),
   attacks: z.number().int().min(0).max(20),
   attackAction: z.boolean(),
+  usedItemRules: z.array(z.string().max(130)).optional(),
+  flurryRemaining: z.number().int().min(0).max(2).optional(),
+  windStep: z.boolean().optional(),
   attackWeapons: z.array(z.string()).max(40).optional(),
   moved: z.number().min(0),
   walked: z.number().min(0).optional(),
   bonusSpell: z.boolean(),
   incompatibleSpell: z.boolean(),
+  turnNaturalFlight: z.boolean().optional(),
   turnStart: pointSchema.nullable().default(null),
   hasteAction: z.boolean().optional(),
   extraMovement: z.number().min(0).optional(),
@@ -124,6 +154,8 @@ const checkSchema = z.object({
   magical: z.boolean().optional(),
   disadvantage: z.boolean().optional(),
   forcedSuccess: z.boolean().optional(),
+  impact: impactSchema.optional(),
+  impactSource: z.string().optional(),
   maneuverSourceId: z.string().optional(),
 });
 export const effectSchema = z.object({
@@ -225,22 +257,31 @@ export const emptyCombat = (): Combat => ({
   zones: [],
   settings: { concentrationAuto: false, concentrationMinDC: 10 },
 });
-export const feetDistance = (
-  a: { x: number; y: number },
-  b: { x: number; y: number },
-  gridSize: number,
-) => (Math.hypot(a.x - b.x, a.y - b.y) / gridSize) * 5;
-export function areaContains(area: Area, point: { x: number; y: number }, gridSize: number) {
+type SpatialPoint = { x: number; y: number; altitude?: number };
+export const feetDistance = (a: SpatialPoint, b: SpatialPoint, gridSize: number) =>
+  Math.hypot(
+    ((a.x - b.x) * 5) / gridSize,
+    ((a.y - b.y) * 5) / gridSize,
+    (a.altitude ?? 0) - (b.altitude ?? 0),
+  );
+export function areaContains(area: Area, point: SpatialPoint, gridSize: number) {
+  const dz = Math.abs((point.altitude ?? 0) - (area.altitude ?? 0));
   const dx = ((point.x - area.x) / gridSize) * 5,
     dy = ((point.y - area.y) / gridSize) * 5;
   const x = dx * Math.cos(area.angle) + dy * Math.sin(area.angle),
     y = -dx * Math.sin(area.angle) + dy * Math.cos(area.angle);
-  if (area.shape === 'circle') return Math.hypot(dx, dy) <= area.sizeFeet + 0.01;
+  if (area.shape === 'circle') return Math.hypot(dx, dy, dz) <= area.sizeFeet + 0.01;
   if (area.shape === 'cube')
-    return Math.abs(x) <= area.sizeFeet / 2 + 0.01 && Math.abs(y) <= area.sizeFeet / 2 + 0.01;
+    return (
+      dz <= area.sizeFeet / 2 + 0.01 &&
+      Math.abs(x) <= area.sizeFeet / 2 + 0.01 &&
+      Math.abs(y) <= area.sizeFeet / 2 + 0.01
+    );
   if (area.shape === 'line')
-    return x >= -0.01 && x <= area.sizeFeet + 0.01 && Math.abs(y) <= area.widthFeet / 2 + 0.01;
-  return x > 0 && x <= area.sizeFeet + 0.01 && Math.abs(y) <= x / 2 + 0.01;
+    return (
+      x >= -0.01 && x <= area.sizeFeet + 0.01 && Math.hypot(y, dz) <= area.widthFeet / 2 + 0.01
+    );
+  return x > 0 && x <= area.sizeFeet + 0.01 && Math.hypot(y, dz) <= x / 2 + 0.01;
 }
 export const targetCount = (t: Targeting, spellLevel: number, slot: number, level: number) =>
   Math.min(

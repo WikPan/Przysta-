@@ -1,3 +1,5 @@
+import { spendGear } from '../shared/equipment.js';
+import { abilityScore } from '../shared/character-extras.js';
 import { maneuverDie } from './maneuvers.js';
 import type { Campaign } from '../shared/model.js';
 import { skillBonus, modifier, type Character } from '../shared/characters.js';
@@ -5,17 +7,24 @@ import { classLevel, weaponAttackBudget } from '../shared/rule-packs.js';
 import { effectiveSpeed } from '../shared/effects.js';
 import { feetDistance } from '../shared/combat.js';
 import { rollExpression } from '../shared/dice.js';
-import { consumeAction, addCondition, receiveHealing, combatLog } from './combat-rules.js';
-import { drawD20, rollReview } from './rules-runtime.js';
+import {
+  consumeAction,
+  addCondition,
+  receiveDamage,
+  receiveHealing,
+  combatLog,
+} from './combat-rules.js';
+import { damageAdjustment, drawD20, rollReview } from './rules-runtime.js';
 import { RuleError } from './errors.js';
 export function useItem(state: Campaign, c: Character, key: string, die: (s: number) => number) {
   const item = c.inventory.find((i) => i.id === key);
   if (!item?.quantity) throw new RuleError('Brak przedmiotu użytkowego.');
+  if (item.inactiveDose) throw new RuleError('Mikstura nie ma aktywnego efektu.');
   if (!item.consumable) {
     if (item.category !== 'potion' && !item.tags?.includes('potion'))
       throw new RuleError('Ten przedmiot nie jest użytkowy.');
     consumeAction(state, c, 'action');
-    item.quantity--;
+    spendGear(c, item);
     c.revision++;
     combatLog(
       state,
@@ -24,9 +33,21 @@ export function useItem(state: Campaign, c: Character, key: string, die: (s: num
     );
     return;
   }
+  const { kind, rounds = 10, resistance = 'fire' } = item.consumable;
+  if (kind !== 'healing' && kind !== 'temp') {
+    consumeAction(state, c, item.consumable.cost);
+    spendGear(c, item);
+    c.revision++;
+    addCondition(state, c.id, kind, item.name, c.id, null, rounds, null, 10, 'end', [
+      'potion',
+      ...(kind === 'resistance' ? ['resist-' + resistance] : []),
+    ]);
+    combatLog(state, c.name + ' · ' + item.name + ' · ' + rounds + ' rund', [c.id]);
+    return;
+  }
   const roll = rollExpression(item.consumable.expression, die);
   consumeAction(state, c, item.consumable.cost);
-  item.quantity--;
+  spendGear(c, item);
   if (item.consumable.kind === 'healing') receiveHealing(state, c, roll.result);
   else c.hp.temp = Math.max(c.hp.temp, roll.result);
   c.revision++;
@@ -46,7 +67,93 @@ export function specialAction(
   reactionTo = '',
   die: (s: number) => number = () => 1,
   standing = true,
+  fallFeet = 0,
 ) {
+  if (key === 'fall') {
+    const token = state.scene.tokens.find((t) => t.id === c.id);
+    if (!fallFeet || state.combat.pendingMovement)
+      throw new RuleError('Podaj wysokość i zakończ oczekujący ruch.');
+    const n = Math.min(20, Math.floor(fallFeet / 10)),
+      dice = Array.from({ length: n }, () => die(6)),
+      raw = dice.reduce((a, b) => a + b, 0);
+    const damage = damageAdjustment(c, raw, 'bludgeoning');
+    if (token) {
+      token.altitude = 0;
+      token.naturalFlight = false;
+      token.flying = c.flight.active;
+      token.revision++;
+    }
+    combatLog(
+      state,
+      c.name +
+        ' · upadek z ' +
+        fallFeet +
+        ' stóp · ' +
+        damage.amount +
+        ' obrażeń obuchowych' +
+        (damage.reason ? ' · ' + damage.reason : ''),
+      [c.id],
+      n
+        ? {
+            label: 'Upadek · ' + fallFeet + ' stóp',
+            mode: 'normal',
+            dice,
+            bonus: 0,
+            result: raw,
+            formula: n + 'd6',
+            groups: [{ label: 'Upadek', sides: 6, dice, bonus: 0, sign: 1 }],
+          }
+        : undefined,
+    );
+    if (damage.amount > 0) {
+      receiveDamage(state, c, damage.amount, d20);
+      if (c.lifeState !== 'dead') addCondition(state, c.id, 'prone', 'Upadek', c.id, null, 0);
+    }
+    state.combat.revision++;
+    return;
+  }
+  if (['ki-dash', 'ki-disengage', 'ki-dodge', 'ki-flurry'].includes(key)) {
+    const pool = c.resources.find((r) => r.id === 'ki'),
+      a = state.combat.actors.find((a) => a.id === c.id);
+    if (!pool?.remaining || classLevel(c, 'monk') < 2 || !state.combat.active || !a)
+      throw new RuleError('Technika wymaga Ki i aktywnej walki.');
+    if (key === 'ki-flurry' && !a.attackAction) throw new RuleError('Najpierw wykonaj akcję Atak.');
+    consumeAction(state, c, 'bonus');
+    pool.remaining--;
+    c.revision++;
+    if (key === 'ki-flurry') a.flurryRemaining = 2;
+    if (key === 'ki-dash' || key === 'ki-disengage') a.windStep = true;
+    if (key === 'ki-dash')
+      a.extraMovement = (a.extraMovement ?? 0) + effectiveSpeed(c, state.combat);
+    if (key === 'ki-dodge' || key === 'ki-disengage')
+      addCondition(
+        state,
+        c.id,
+        key === 'ki-dodge' ? 'dodging' : 'disengaged',
+        key === 'ki-dodge' ? 'Patient Defense' : 'Step of the Wind',
+        c.id,
+        null,
+        1,
+      );
+    combatLog(
+      state,
+      c.name +
+        ' · ' +
+        (key === 'ki-flurry'
+          ? 'Flurry of Blows · dwa ciosy'
+          : key === 'ki-dodge'
+            ? 'Patient Defense'
+            : key === 'ki-dash'
+              ? 'Step of the Wind · sprint'
+              : 'Step of the Wind · odskok') +
+        ' · Ki ' +
+        pool.remaining +
+        '/' +
+        pool.max,
+      [c.id],
+    );
+    return;
+  }
   if (key === 'jump' || key === 'jump-cancel') {
     if (
       key === 'jump' &&
@@ -94,7 +201,7 @@ export function specialAction(
       throw new RuleError('Parry wymaga nierozliczonego trafienia bronią wręcz.');
     const r = maneuverDie(c, 'Parry', die);
     consumeAction(state, c, 'reaction');
-    const amount = Math.max(0, r.roll() + modifier(c.abilities.dex));
+    const amount = Math.max(0, r.roll() + modifier(abilityScore(c, 'dex')));
     action.reductions = { ...action.reductions, [c.id]: amount };
     combatLog(state, `${c.name}: Parry — redukcja obrażeń o ${amount}.`, [c.id]);
     return;
@@ -115,7 +222,7 @@ export function specialAction(
       );
     const d = maneuverDie(c, 'Rally', die);
     consumeAction(state, c, 'bonus');
-    const amount = Math.max(0, d.roll() + modifier(c.abilities.cha));
+    const amount = Math.max(0, d.roll() + modifier(abilityScore(c, 'cha')));
     target.hp.temp = Math.max(target.hp.temp, amount);
     target.revision++;
     combatLog(state, `${c.name}: Rally → ${target.name}: ${amount} THP.`, [c.id, target.id]);
@@ -185,12 +292,31 @@ export function specialAction(
       'search',
       'grapple',
       'shove',
+      'shield-shove',
       'talk',
       'use-object',
     ];
+  const shield = key === 'shield-shove';
+  if (shield) {
+    if (
+      !c.progression?.feats.includes('shield-master') ||
+      !(
+        c.armor.shield > 0 ||
+        c.inventory.some(
+          (i) =>
+            i.equipped && i.quantity > 0 && i.bonuses?.some((b) => b.enabled && b.id === 'shield'),
+        )
+      ) ||
+      !actor?.attackAction ||
+      state.combat.currentId !== c.id
+    )
+      throw new RuleError('Shield Master wymaga tarczy i akcji Atak w tej turze.');
+    cost = 'bonus';
+  }
   if (!allowed.includes(key)) throw new RuleError('Nieznana akcja specjalna.');
   if (
     cost === 'bonus' &&
+    !shield &&
     !(classLevel(c, 'rogue') >= 2 && ['dash', 'disengage', 'hide'].includes(key))
   )
     throw new RuleError('Brak zdolności pozwalającej użyć tego jako bonus akcji.');
@@ -266,7 +392,7 @@ export function specialAction(
       review: rollReview(state, c, 'ability', draw.natural, draw.dice, draw.replacement),
     });
   }
-  if (['grapple', 'shove'].includes(key)) {
+  if (shield || ['grapple', 'shove'].includes(key)) {
     const target = state.characters.find((t) => t.id === targetIds[0]),
       from = state.scene.tokens.find((t) => t.id === c.id),
       to = state.scene.tokens.find((t) => t.id === target?.id);

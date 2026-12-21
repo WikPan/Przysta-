@@ -1,3 +1,12 @@
+import { ancestryKey } from '../shared/character-extras.js';
+import { abilityScore } from '../shared/character-extras.js';
+import { beastForms } from '../shared/beast-forms.js';
+import { itemActive } from '../shared/character-extras.js';
+import { isIncapacitated } from './combat-rules.js';
+import { guardBoundItems } from './character-actions.js';
+import { advanceItemSummons } from './entity-lifecycle.js';
+import { enterForm } from './wild-shape.js';
+import { itemPools } from '../shared/magic-items.js';
 import { growthErrors } from '../shared/growth.js';
 import { xpThresholds } from '../shared/experience.js';
 import { hitDieHealing } from '../shared/feat-development.js';
@@ -36,6 +45,9 @@ import { backgrounds } from '../shared/backgrounds.js';
 export const manageSchema = z.object({
   requestId: z.string().uuid(),
   kind: z.enum([
+    'breakCurse',
+    'transformation',
+    'calling',
     'experience',
     'wildShape',
     'time',
@@ -185,7 +197,11 @@ function restoreItem(
   event: 'short' | 'long' | 'dawn',
   die: (s: number) => number,
 ) {
-  for (const item of c.inventory) {
+  for (const item of c.inventory)
+    for (const power of [item.transformation, item.calling])
+      if (power && (power.recharge === event || (event === 'long' && power.recharge === 'short')))
+        power.remaining = power.max;
+  for (const item of c.inventory.flatMap(itemPools)) {
     const charges = item.charges;
     if (
       !charges ||
@@ -194,7 +210,14 @@ function restoreItem(
     )
       continue;
     const previous = charges.remaining;
-    if (charges.recovery) {
+    if (item.forge && !charges.recovery) {
+      charges.remaining = Math.min(charges.max, previous + item.forge.restore);
+      audit(
+        state,
+        c.name + ' · ' + item.name + ' · ' + charges.remaining + '/' + charges.max + ' ładunków.',
+        [c.id],
+      );
+    } else if (charges.recovery) {
       let rolled;
       try {
         rolled = rollExpression(charges.recovery, die);
@@ -228,6 +251,7 @@ export function manageCharacter(
     advanceUndeadTime(state, input.minutes ?? 60);
     advanceShapeTime(state, input.minutes ?? 60);
     const rounds = (input.minutes ?? 60) * 10;
+    advanceItemSummons(state, rounds);
     const expired = state.combat.effects.filter(
       (e) => e.expiresRound !== null && e.expiresRound - state.combat.round <= rounds,
     );
@@ -296,6 +320,45 @@ export function manageCharacter(
     requireDM(person);
     for (const c of state.characters) {
       restoreItem(state, c, 'dawn', die);
+      for (const item of c.inventory) {
+        if (!item.quantity || (item.requiresAttunement ? !item.attuned : !itemActive(item)))
+          continue;
+        for (const f of item.features) {
+          const event = f.dawnAppearance;
+          if (!event || !f.enabled || f.exceptRace === ancestryKey(c)) continue;
+          const beard = event.trait.toLowerCase() === 'broda';
+          if (beard && c.beard === 'unable') continue;
+          const result = die(100),
+            success = result <= event.chance;
+          let outcome = 'bez zmian';
+          if (success) {
+            if (beard) {
+              c.beard = c.beard === 'full' || c.beard === 'thick' ? 'thick' : 'full';
+              outcome = c.beard === 'full' ? 'wyrasta pełna broda' : 'broda staje się gęstsza';
+            } else {
+              c.appearanceChanges = [
+                ...new Set([...(c.appearanceChanges ?? []), event.trait]),
+              ].slice(-40);
+              outcome = event.trait;
+            }
+          }
+          const label = 'Świt · ' + item.name;
+          audit(
+            state,
+            c.name + ' · ' + label + ' · ' + event.trait + ' (' + event.chance + '%) · ' + outcome,
+            [c.id],
+            {
+              label,
+              mode: 'normal',
+              dice: [result],
+              bonus: 0,
+              result,
+              formula: '1d100',
+              groups: [{ label: 'Świt', sides: 100, dice: [result], bonus: 0, sign: 1 }],
+            },
+          );
+        }
+      }
       for (const r of c.resources) if (r.recharge === 'dawn') r.remaining = r.max;
       c.revision++;
     }
@@ -368,6 +431,7 @@ export function manageCharacter(
     });
     if (c.progression) assertProfile(state, c.progression, c);
     if (previous) {
+      guardBoundItems(previous, c);
       state.characters[state.characters.indexOf(previous)] = c;
       const token = state.scene.tokens.find((t) => t.id === c.id);
       if (token) {
@@ -385,6 +449,43 @@ export function manageCharacter(
   const c = ownCharacter(state, person, input.characterId);
   if (input.revision !== undefined && c.revision !== input.revision)
     throw new RuleError('Karta zmieniła się. Spróbuj ponownie.');
+  if (input.kind === 'breakCurse') {
+    requireDM(person);
+    const item = c.inventory.find((i) => i.id === input.targetId);
+    if (!item?.curse) throw new RuleError('Brak klątwy.');
+    delete item.curse;
+    item.tags = item.tags?.filter((t) => t !== 'cursed' && !t.startsWith('curse-'));
+    c.revision++;
+    audit(state, c.name + ' · MG zdjął klątwę z ' + item.name, [c.id]);
+    return;
+  }
+  const relic = c.inventory.find((i) => i.id === input.targetId);
+  const power =
+    input.kind === 'transformation' || input.kind === 'calling' ? relic?.[input.kind] : undefined;
+  const template = input.kind === 'calling' ? power?.template : undefined;
+  const beast = beastForms.find((f) => f.id === power?.form);
+  if (input.kind === 'calling' || input.kind === 'transformation') {
+    if (!relic || !power || (!beast && !template) || !itemActive(relic))
+      throw new RuleError('Wyposaż i w razie potrzeby dostrój przedmiot z wybraną mocą.');
+    if (
+      !power.remaining ||
+      c.wildShape ||
+      !c.hp.current ||
+      c.lifeState === 'dead' ||
+      isIncapacitated(state, c.id)
+    )
+      throw new RuleError('Brak użyć lub postać nie może teraz aktywować przedmiotu.');
+    if (input.kind === 'transformation') {
+      consumeAction(state, c, power.cost);
+      power.remaining--;
+      enterForm(state, c, beast!, power.minutes, relic.id);
+      return;
+    }
+    if (
+      state.characters.some((p) => p.summon?.parentId === c.id && p.summon.itemSource === relic.id)
+    )
+      throw new RuleError('Ten przedmiot ma już aktywne przywołanie.');
+  }
   if (input.kind === 'wildShape') {
     wildShape(state, c, input.classId);
     return;
@@ -429,12 +530,12 @@ export function manageCharacter(
         audit(state, `${c.name}: kość HP przy awansie.`, [c.id], {
           label: 'Awans · HP',
           dice: [value],
-          bonus: modifier(c.abilities.con),
-          result: Math.max(1, value + modifier(c.abilities.con)),
+          bonus: modifier(abilityScore(c, 'con')),
+          result: Math.max(1, value + modifier(abilityScore(c, 'con'))),
           mode: 'normal',
           formula: `1d${sides} + CON`,
           groups: [
-            { label: 'HP', sides, dice: [value], bonus: modifier(c.abilities.con), sign: 1 },
+            { label: 'HP', sides, dice: [value], bonus: modifier(abilityScore(c, 'con')), sign: 1 },
           ],
         });
     } else fillHistory(state, p, input.hpValue, die);
@@ -473,7 +574,7 @@ export function manageCharacter(
               ? `Durable: minimum ${recovery.minimum} HP z każdej kości życia (po uwzględnieniu CON).`
               : undefined,
             dice: [value],
-            bonus: modifier(c.abilities.con),
+            bonus: modifier(abilityScore(c, 'con')),
             result: heal,
             mode: 'normal',
             formula: `1d${hd.sides} + CON${recovery.minimum ? ` (min. ${recovery.minimum} HP)` : ''}`,
@@ -482,7 +583,7 @@ export function manageCharacter(
                 label: 'Kość wytrzymałości',
                 sides: hd.sides,
                 dice: [value],
-                bonus: modifier(c.abilities.con),
+                bonus: modifier(abilityScore(c, 'con')),
                 sign: 1,
               },
             ],
@@ -652,8 +753,31 @@ export function manageCharacter(
     audit(state, `${c.name}: ${r.name} · pozostało ${r.remaining}/${r.max}.`, [c.id]);
     return;
   }
-  if (input.kind === 'summon') {
-    const data = input.summon;
+  if (input.kind === 'summon' || input.kind === 'calling') {
+    const data =
+      template && power
+        ? {
+            name: template.name,
+            hp: template.hp,
+            ac: template.ac,
+            speed: template.speed,
+            attack: 0,
+            damage: '1d4',
+            mode: power.mode,
+            expiresOn: 'dismiss' as const,
+          }
+        : power && beast
+          ? {
+              name: beast.name,
+              hp: beast.hp,
+              ac: beast.ac,
+              speed: beast.fly || beast.speed,
+              attack: beast.attack,
+              damage: '1d4',
+              mode: power.mode,
+              expiresOn: 'dismiss' as const,
+            }
+          : input.summon;
     if (!data) throw new RuleError('Brak danych summona.');
     if (
       state.characters.length >= 50 ||
@@ -663,6 +787,11 @@ export function manageCharacter(
     const parsed = rollExpression(data.damage, () => 1);
     if (parsed.groups.length !== 1 || parsed.groups[0].sign !== 1 || parsed.groups[0].sides > 20)
       throw new RuleError('Użyj jednej puli obrażeń, np. 1d6+2.');
+    if (power) {
+      consumeAction(state, c, power.cost);
+      power.remaining--;
+      c.revision++;
+    }
     const pet = blankCharacter(randomUUID(), c.ownerId, data.name);
     pet.summon = {
       controllerId: c.ownerId,
@@ -691,20 +820,90 @@ export function manageCharacter(
         range: '5 stóp',
       },
     ];
-    pet.pinned = ['weapon:summon-attack'];
+    if (power && beast && relic) {
+      pet.summon.itemSource = relic.id;
+      pet.summon.remainingRounds = power.minutes * 10;
+      pet.creatureType = 'beast';
+      pet.size = beast.size;
+      pet.flight.active = !!beast.fly;
+      pet.attacksPerAction = beast.attacks;
+      Object.assign(pet.abilities, { str: beast.str, dex: beast.dex, con: beast.con });
+      pet.weapons[0].ability = beast.ability;
+      const mod = modifier(pet.abilities[beast.ability]);
+      pet.weapons[0].attackBonus = beast.attack - mod;
+      pet.weapons[0].damage = {
+        count: beast.dice,
+        sides: beast.sides,
+        bonus: beast.damage - mod,
+        type: beast.id === 'cat' ? 'slashing' : 'piercing',
+      };
+      pet.notes = beast.notes;
+    }
+    if (template && power && relic) {
+      pet.summon.itemSource = relic.id;
+      pet.summon.remainingRounds = power.minutes * 10;
+      pet.creatureType =
+        power.form === 'undead' || power.form === 'beast' || power.form === 'humanoid'
+          ? power.form
+          : 'other';
+      pet.abilities = { ...template.abilities };
+      pet.weapons = structuredClone(template.weapons);
+      pet.notes = template.description;
+      pet.features = [
+        {
+          id: 'template-resistances',
+          name: 'Odporności przywołania',
+          source: 'custom',
+          enabled: true,
+          description: 'Z kompendium',
+          immuneConditions: [],
+          advantageConditions: [],
+          immuneTags: [],
+          damageResistances: template.resistances,
+          nonmagicalResistances: template.nonmagicalResistances,
+        },
+      ];
+    }
+    pet.pinned = pet.weapons.map((w) => 'weapon:' + w.id);
     state.characters.push(pet);
     addToken(state, pet, 'creature', c.id);
+    if (power) {
+      const origin = state.scene.tokens.find((t) => t.id === c.id);
+      const token = state.scene.tokens.at(-1)!;
+      if (origin) {
+        const size = state.scene.grid.size;
+        outer: for (let radius = 1; radius <= 6; radius++)
+          for (let dx = -radius; dx <= radius; dx++)
+            for (let dy = -radius; dy <= radius; dy++) {
+              if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+              const point = snapPosition(
+                { x: origin.x + dx * size, y: origin.y + dy * size },
+                state.scene,
+              );
+              if (
+                !state.scene.tokens.some(
+                  (t) => t !== token && Math.hypot(t.x - point.x, t.y - point.y) < size - 0.01,
+                )
+              ) {
+                Object.assign(token, point);
+                break outer;
+              }
+            }
+      }
+    }
     if (state.combat.active) {
       const parent = state.combat.actors.find((a) => a.id === c.id);
       if (!parent) throw new RuleError('Właściciel musi uczestniczyć w walce.');
       const actor = {
-        ...structuredClone(parent),
+        bonusSpell: false,
+        incompatibleSpell: false,
         id: pet.id,
-        initiative: data.mode === 'after-owner' ? parent.initiative : die(20),
+        initiative:
+          data.mode === 'after-owner' ? parent.initiative : die(20) + modifier(pet.abilities.dex),
         action: true,
         bonus: true,
         reaction: true,
-        attacks: 1,
+        attacks: pet.attacksPerAction,
         attackAction: false,
         moved: 0,
         turnStart: null,

@@ -49,6 +49,8 @@ test('character sheet, custom weapons, spell slots and the map quick-action wind
     .getByRole('group', { name: 'Tryb rzutu z karty' })
     .getByRole('button', { name: 'Advantage', exact: true })
     .click();
+  await page.getByRole('button', { name: 'Rzuty', exact: true }).click();
+  await player.getByRole('button', { name: 'Rzuty', exact: true }).click();
   await page.getByRole('button', { name: 'Rzuć Wiedza tajemna', exact: true }).click();
   const lastRoll = page.locator('.chat-entry').filter({ hasText: 'Wiedza tajemna' }).last();
   await expect(lastRoll).toContainText('Advantage');
@@ -125,6 +127,10 @@ test('character sheet, custom weapons, spell slots and the map quick-action wind
     .getByRole('navigation', { name: 'Sekcje postaci' })
     .getByRole('button', { name: 'Ekwipunek', exact: true })
     .click();
+  await page
+    .getByRole('navigation', { name: 'Miejsca ekwipunku' })
+    .getByRole('button', { name: 'Broń', exact: true })
+    .click();
   await page.getByRole('button', { name: 'Dodaj broń', exact: true }).click();
   await page.getByLabel('Nazwa broni', { exact: true }).fill('Ognisty miecz');
   await page.getByLabel('Dodatkowe obrażenia', { exact: true }).check();
@@ -132,7 +138,7 @@ test('character sheet, custom weapons, spell slots and the map quick-action wind
   const weapon = page
     .locator('.action-card')
     .filter({ has: page.getByRole('heading', { name: 'Ognisty miecz', exact: true }) });
-  await expect(weapon).toContainText('1d6 Ogień');
+  await expect(weapon).toContainText(/1d6\s*Ogień/);
   await weapon.getByRole('button', { name: 'Przypnij Ognisty miecz', exact: true }).click();
   await page.getByRole('button', { name: 'Mapa', exact: true }).click();
   await expect(page.locator('.map-canvas canvas')).toBeVisible();

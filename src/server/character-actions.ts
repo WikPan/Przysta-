@@ -1,14 +1,31 @@
+import { abilityScore } from '../shared/character-extras.js';
+import { situationalChecks } from '../shared/character-extras.js';
+import { spellTags } from '../shared/spell-tags.js';
+import {
+  offhandEligible,
+  weaponProficient,
+  weaponTags,
+  itemActive,
+  characterTags,
+} from '../shared/character-extras.js';
+import { techniqueWeapon, improvisedWeapon } from '../shared/equipment-actions.js';
 import { applySpellSniper } from '../shared/feat-spells.js';
 import { polearmBonusEligible } from '../shared/polearm.js';
-import { itemSpell, storedItemSpell, itemChargeCost } from '../shared/magic-items.js';
+import {
+  layHands,
+  powerItem,
+  itemSpell,
+  storedItemSpell,
+  itemChargeCost,
+} from '../shared/magic-items.js';
 import { ancestryCasting } from '../shared/ancestry.js';
-import { sneakEligibility } from '../shared/combat-awareness.js';
+import { rogueLevel, sneakEligibility } from '../shared/combat-awareness.js';
 import { weaponAttackBudget } from '../shared/rule-packs.js';
 import { invocationFor } from '../shared/invocation-spells.js';
 import { attackManeuvers, maneuverDie } from './maneuvers.js';
 import { attackConditions } from './attack-conditions.js';
 import { animateDead } from './undead.js';
-import { syncEquipment, equipmentErrors } from '../shared/equipment.js';
+import { syncEquipment, equipmentErrors, spendGear } from '../shared/equipment.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
@@ -23,9 +40,12 @@ import {
   skills,
   spellAttack,
   spellDC,
+  spellCastingAbility,
   saveBonus,
   abilityBonus,
   skillBonus,
+  skillRank,
+  trainedSave,
   spellDice,
   weaponAbility,
   type Character,
@@ -42,6 +62,7 @@ import {
   endConcentration,
   receiveDamage,
   receiveHealing,
+  combatLog,
   spellTargets,
 } from './combat-rules.js';
 import { feetDistance, targetCount } from '../shared/combat.js';
@@ -69,6 +90,8 @@ export const sheetActionSchema = base
     kind: z.enum(['ability', 'save', 'skill', 'initiative', 'weapon', 'spell', 'special', 'item']),
     key: z.string().max(80),
     mode: z.enum(['normal', 'advantage', 'disadvantage']),
+    checkItemId: z.string().min(1).max(80).optional(),
+    checkBonusId: z.string().min(1).max(80).optional(),
     slotLevel: z.number().int().min(0).max(9).default(0),
     ritual: z.boolean().default(false),
     targeted: z.boolean().default(false),
@@ -76,6 +99,8 @@ export const sheetActionSchema = base
       .enum(['spellcasting', 'pact', 'item', 'invocation', 'ancestry'])
       .default('spellcasting'),
     itemId: z.string().max(80).default(''),
+    itemSlot: z.boolean().optional(),
+    healingPoints: z.number().int().min(1).max(100).optional(),
     metamagic: z
       .enum([
         'none',
@@ -90,10 +115,14 @@ export const sheetActionSchema = base
       ])
       .default('none'),
     reactionTo: z.string().max(100).default(''),
+    agonizing: z.boolean().default(true),
+    fallFeet: z.number().int().min(0).max(5000).default(0),
+    hadarBeam: z.number().int().min(-1).max(3).default(-1),
     repelBeams: z.array(z.number().int().min(0).max(3)).max(4).default([]),
     opportunityId: z.string().max(80).default(''),
     protectedIds: z.array(z.string().max(80)).max(5).default([]),
     thornPull: z.boolean().default(false),
+    offhand: z.boolean().default(false),
     polearmBonus: z.boolean().default(false),
     maneuver: z.enum(['none', ...attackManeuvers]).default('none'),
     powerAttack: z.boolean().default(false),
@@ -112,6 +141,7 @@ export const sheetActionSchema = base
     willing: z.boolean().default(true),
     familiarForm: z.string().max(40).default('owl'),
     familiarNature: z.enum(['celestial', 'fey', 'fiend']).default('fey'),
+    curseItemId: z.string().max(80).optional(),
     ammoId: z.string().max(80).default(''),
     specialCost: z.enum(['action', 'bonus', 'haste']).default('action'),
   })
@@ -158,6 +188,36 @@ function entry(
     },
   ].slice(-150);
 }
+export function guardBoundItems(previous: Character, next: Character) {
+  for (const item of previous.inventory) {
+    const replacement = next.inventory.find((i) => i.id === item.id);
+    if (
+      item.curse &&
+      itemActive(item) &&
+      (!replacement ||
+        !itemActive(replacement) ||
+        replacement.slot !== item.slot ||
+        replacement.requiresAttunement !== item.requiresAttunement ||
+        JSON.stringify(item.curse) !== JSON.stringify(replacement.curse))
+    )
+      throw new RuleError(
+        item.name + ' · klątwa wiąże ten przedmiot. MG musi najpierw zdjąć klątwę.',
+      );
+    if (replacement)
+      for (const key of ['calling', 'transformation'] as const)
+        if (item[key] && replacement[key])
+          replacement[key].remaining = Math.min(item[key].remaining, replacement[key].max);
+  }
+  if (
+    previous.wildShape?.itemSource &&
+    (JSON.stringify(previous.wildShape) !== JSON.stringify(next.wildShape) ||
+      !next.inventory.some(
+        (i) => i.id === previous.wildShape?.itemSource && i.transformation && itemActive(i),
+      ))
+  )
+    throw new RuleError('Najpierw zakończ przemianę z przedmiotu.');
+  if (previous.summon?.itemSource) next.summon = previous.summon;
+}
 export function saveCharacter(state: Campaign, person: Identity, value: Character) {
   const previous = ownCharacter(state, person, value.id);
   if (previous.revision !== value.revision)
@@ -169,6 +229,7 @@ export function saveCharacter(state: Campaign, person: Identity, value: Characte
     throw new RuleError('XP przyznaje prowadzący.');
   if (person.role !== 'dm' && state.settings.advancement === 'xp' && next.level !== previous.level)
     throw new RuleError('Awans przez XP wykonaj w kreatorze awansowania.');
+  guardBoundItems(previous, next);
   const errors = equipmentErrors(next);
   if (errors.length) throw new RuleError(errors[0]);
   syncEquipment(next, previous);
@@ -266,6 +327,7 @@ export function performAction(
       input.reactionTo,
       die,
       input.standing,
+      input.fallFeet,
     );
     return;
   }
@@ -338,7 +400,20 @@ export function performAction(
               ),
         )
       : { mode: input.mode, critical: false };
-    const mode = conditions.mode;
+    let mode = conditions.mode;
+    if (input.kind === 'skill' && input.checkBonusId) {
+      const selected = situationalChecks(c).find(
+        (b) =>
+          (!input.checkItemId || ('sourceId' in b && b.sourceId === input.checkItemId)) &&
+          b.id === input.checkBonusId &&
+          b.target.split(':')[1] === input.key,
+      );
+      if (!selected) throw new RuleError('Ten efekt nie jest dostępny dla tego testu.');
+      if (selected.target.startsWith('skillEdge:'))
+        mode = mode === 'disadvantage' ? 'normal' : 'advantage';
+      else amount += selected.value;
+      detail += ' · ' + selected.source + ' ' + (selected.note || '');
+    }
     if (action && action.targets?.[0])
       state.combat.effects = state.combat.effects.filter(
         (e) => e.actorId !== action.targets![0].id || e.condition !== 'guided',
@@ -394,8 +469,8 @@ export function performAction(
     if (!abilities.includes(input.key as (typeof abilities)[number]))
       throw new RuleError('Nieznany atrybut.');
     const key = input.key as (typeof abilities)[number],
-      mod = modifier(c.abilities[key]);
-    const prof = input.kind === 'save' && c.saveProficiencies.includes(key) ? bonus : 0;
+      mod = modifier(abilityScore(c, key));
+    const prof = input.kind === 'save' && trainedSave(c, key) ? bonus : 0;
     check(
       `${input.kind === 'save' ? 'Save' : 'Test'}: ${abilityNames[key]}`,
       input.kind === 'save' ? saveBonus(c, key) : abilityBonus(c, key),
@@ -404,8 +479,8 @@ export function performAction(
   } else if (input.kind === 'skill') {
     if (!Object.hasOwn(skills, input.key)) throw new RuleError('Nieznana umiejętność.');
     const [label, key] = skills[input.key as Skill],
-      mod = modifier(c.abilities[key]),
-      rank = c.skillRanks[input.key] ?? 0;
+      mod = modifier(abilityScore(c, key)),
+      rank = skillRank(c, input.key);
     check(
       label,
       skillBonus(c, input.key as Skill),
@@ -415,7 +490,7 @@ export function performAction(
     check(
       'Inicjatywa',
       abilityBonus(c, 'dex') + c.initiativeBonus + bonusTotal(c, 'initiative'),
-      `DEX ${modifier(c.abilities.dex)} + pozostałe ${c.initiativeBonus}`,
+      `DEX ${modifier(abilityScore(c, 'dex'))} + pozostałe ${c.initiativeBonus}`,
     );
   } else if (input.kind === 'weapon') {
     const improvised = input.improvisedItemId
@@ -423,25 +498,38 @@ export function performAction(
           (i) =>
             i.id === input.improvisedItemId &&
             i.quantity > 0 &&
-            (i.tags ?? []).includes('improvised'),
+            (i.tags?.includes('improvised') || i.tags?.includes('thrown')),
         )
       : undefined;
     if (input.improvisedItemId && !improvised)
       throw new RuleError('Wybierz posiadany przedmiot oznaczony jako improvised.');
     let w: Weapon | undefined = improvised
-      ? {
-          id: `improvised:${improvised.id}`,
-          name: `Rzut: ${improvised.name}`,
-          ability: 'str' as const,
-          proficient: !!c.progression?.feats.includes('tavern-brawler'),
-          equipped: true,
-          attackBonus: 0,
-          damage: { count: 1, sides: '4' as const, bonus: 0, type: 'Obuchowe' },
-          range: '20/60 stóp',
-          ranged: true,
-        }
-      : c.weapons.find((w) => w.id === input.key);
+      ? improvisedWeapon(c, improvised.id)
+      : (techniqueWeapon(c, input.key) ?? c.weapons.find((w) => w.id === input.key));
+    const flurry = w?.id === 'ki-strike';
+    if (
+      flurry &&
+      (!state.combat.active || input.opportunityId || input.polearmBonus || input.improvisedItemId)
+    )
+      throw new RuleError('Cios wymaga aktywnej serii.');
     if (!w?.equipped) throw new RuleError('Najpierw wyposaż tę broń.');
+    const held = c.inventory.find((i) => i.id === input.key);
+    if (held?.forge && held.requiresAttunement && !held.attuned)
+      throw new RuleError('Najpierw dostrój broń.');
+    if (
+      input.offhand &&
+      (!state.combat.active ||
+        flurry ||
+        input.opportunityId ||
+        input.polearmBonus ||
+        input.improvisedItemId ||
+        !offhandEligible(
+          c,
+          w,
+          state.combat.actors.find((a) => a.id === c.id && a.attackAction)?.attackWeapons,
+        ))
+    )
+      throw new RuleError('Najpierw zaatakuj drugą wyposażoną bronią do walki dwiema broniami.');
     if (c.familiar) throw new RuleError('Zwykły familiar nie może atakować.');
     if (input.polearmBonus && input.opportunityId)
       throw new RuleError('Atak bonusowy nie jest reakcją.');
@@ -458,8 +546,16 @@ export function performAction(
         : w.heavy && c.progression?.feats.includes('great-weapon-master');
     if (input.powerAttack && !canPower)
       throw new RuleError('Brak odpowiedniego featu albo typu broni do −5/+10.');
+    const weaponImpact = c.inventory.find((i) => i.id === w.id && itemActive(i))?.impact;
     if (improvised) {
-      improvised.quantity--;
+      if (improvised.curse && itemActive(improvised))
+        throw new RuleError('Klątwa nie pozwala wyrzucić broni.');
+      spendGear(c, improvised);
+      if (!improvised.quantity && improvised.id === w.id) {
+        improvised.equipped = false;
+        const held = c.weapons.find((t) => t.id === w.id);
+        if (held) held.equipped = false;
+      }
       c.revision++;
     }
     if (input.maneuver !== 'none') {
@@ -474,7 +570,7 @@ export function performAction(
       : undefined;
     if (w.ammunition && !ammo) throw new RuleError('Wybierz dostępną amunicję.');
     if (ammo) {
-      ammo.quantity--;
+      spendGear(c, ammo);
       c.revision++;
     }
     if (planned) {
@@ -505,11 +601,17 @@ export function performAction(
       consumeAction(
         state,
         c,
-        opportunity ? 'reaction' : input.polearmBonus ? 'bonus' : 'weapon',
+        opportunity
+          ? 'reaction'
+          : flurry
+            ? 'flurry'
+            : input.polearmBonus || input.offhand
+              ? 'bonus'
+              : 'weapon',
         undefined,
         c.progression ? weaponAttackBudget(c, w.pactWeapon) : undefined,
       );
-      if (!opportunity && !input.polearmBonus) {
+      if (!opportunity && !input.polearmBonus && !flurry && !input.offhand) {
         const actor = state.combat.actors.find((a) => a.id === c.id)!;
         if (actor) actor.attackWeapons = [...new Set([...(actor.attackWeapons ?? []), w.id])];
       }
@@ -527,14 +629,17 @@ export function performAction(
     const parts = [
       {
         ...w.damage,
+        type: ammo?.ammo?.damageType ?? w.damage.type,
         minimum: hasEffect(state.combat, c.id, 'reduced') ? 1 : undefined,
         bonus:
           w.damage.bonus +
           (input.powerAttack ? 10 : 0) -
           (hasEffect(state.combat, c.id, 'reduced') ? die(4) : 0) +
           (ammo?.ammo?.attackBonus ?? 0) +
-          modifier(c.abilities[weaponAbility(c, w)]) +
-          bonusTotal(c, 'damage') +
+          (input.offhand && !characterTags(c).includes('two-weapon-fighting')
+            ? Math.min(0, modifier(abilityScore(c, weaponAbility(c, w))))
+            : modifier(abilityScore(c, weaponAbility(c, w)))) +
+          bonusTotal(c, 'damage', weaponTags(w)) +
           (weaponAbility(c, w) === 'str' && Number(w.range.match(/\d+/)?.[0] ?? 5) <= 10
             ? rageBonus(c)
             : 0),
@@ -543,6 +648,7 @@ export function performAction(
         ? [{ count: 1, sides: '4' as const, bonus: 0, type: w.damage.type }]
         : []),
       ...(w.extraDamage ? [w.extraDamage] : []),
+      ...(w.additionalDamage ?? []),
       ...(w.pactWeapon &&
       c.progression?.choices.invocations?.includes('Lifedrinker') &&
       (c.progression.classes.find((cl) => cl.classId === 'warlock')?.level ?? 0) >= 12
@@ -550,7 +656,7 @@ export function performAction(
             {
               count: 0,
               sides: '6' as const,
-              bonus: Math.max(1, modifier(c.abilities.cha)),
+              bonus: Math.max(1, modifier(abilityScore(c, 'cha'))),
               type: 'Nekrotyczne',
             },
           ]
@@ -568,10 +674,12 @@ export function performAction(
         (input.powerAttack ? 5 : 0) +
         (ammo?.ammo?.attackBonus ?? 0) +
         (input.maneuver === 'Precision Attack' ? maneuverDie(c, input.maneuver, die).roll() : 0),
-      `${weaponAbility(c, w).toUpperCase()} ${modifier(c.abilities[weaponAbility(c, w)])} + biegłość ${w.proficient ? bonus : 0} + broń ${w.attackBonus}`,
+      `${weaponAbility(c, w).toUpperCase()} ${modifier(abilityScore(c, weaponAbility(c, w)))} + biegłość ${weaponProficient(c, w) ? bonus : 0} + broń ${w.attackBonus}`,
       {
         characterId: c.id,
         sourceId: w.id,
+        impacts: [weaponImpact, ammo?.impact].filter((v) => v !== undefined),
+        attackTags: [...new Set([...weaponTags(w), ...(ammo?.tags ?? [])])],
         sourceType: 'weapon',
         sneakAttack: input.sneakAttack,
         maneuver: input.maneuver,
@@ -610,20 +718,86 @@ export function performAction(
       },
     );
   } else {
-    const item =
+    const baseItem =
       input.slotSource === 'item'
-        ? c.inventory.find(
-            (i) =>
-              i.id === input.itemId &&
-              i.equipped &&
-              i.location === 'equipment' &&
-              i.quantity > 0 &&
-              (!i.requiresAttunement || i.attuned) &&
-              (i.grantedSpell === input.key || !!storedItemSpell(i, input.key)),
-          )
+        ? c.inventory.find((i) => i.id === input.itemId && itemActive(i))
+        : undefined;
+    const power = baseItem && powerItem(baseItem, input.key);
+    const item =
+      power && (power.grantedSpell === input.key || storedItemSpell(power, input.key))
+        ? power
         : undefined;
     if (input.slotSource === 'item' && !item)
       throw new RuleError('Wyposaż przedmiot nadający to zaklęcie.');
+    const checkLastCharge = () => {
+      if (
+        baseItem &&
+        !input.itemSlot &&
+        item?.charges?.destroyOnEmpty &&
+        item.charges.remaining === 0
+      ) {
+        const natural = die(20);
+        entry(state, c, randomUUID(), `Ostatni ładunek: ${item.name}`, {
+          kind: 'roll',
+          roll: {
+            label: `Zniszczenie: ${item.name}`,
+            mode: 'normal',
+            dice: [natural],
+            bonus: 0,
+            result: natural,
+            formula: '1d20 · na 1 przedmiot zostaje zniszczony',
+            groups: [{ label: 'Ostatni ładunek', sides: 20, dice: [natural], bonus: 0, sign: 1 }],
+          },
+        });
+        if (natural === 1) {
+          spendGear(c, baseItem, true);
+          baseItem.equipped = false;
+          const broken = c.weapons.find((w) => w.id === baseItem.id);
+          if (broken) broken.equipped = false;
+        }
+      }
+    };
+    if (item && input.key === layHands) {
+      const amount = input.healingPoints ?? 1,
+        target = state.characters.find((t) => t.id === input.targetIds[0]);
+      const origin = state.scene.tokens.find((t) => t.id === c.id),
+        token = state.scene.tokens.find((t) => t.id === target?.id);
+      if (
+        !target ||
+        input.targetIds.length !== 1 ||
+        target.lifeState === 'dead' ||
+        characterTags(target).some((t) => ['undead', 'construct'].includes(t)) ||
+        (target.id !== c.id &&
+          (!origin || !token || feetDistance(origin, token, state.scene.grid.size) > 5.01))
+      )
+        throw new RuleError('Wybierz żywy cel w zasięgu dotyku.');
+      if (
+        !item.charges ||
+        item.charges.remaining < amount ||
+        input.itemSlot ||
+        input.ritual ||
+        c.wildShape
+      )
+        throw new RuleError('Niedostępna pula Lay on Hands.');
+      consumeAction(state, c, 'action');
+      item.charges.remaining -= amount;
+      checkLastCharge();
+      c.revision++;
+      receiveHealing(state, target, amount);
+      combatLog(
+        state,
+        c.name +
+          ' · ' +
+          item.name +
+          ' · Lay on Hands → ' +
+          target.name +
+          ' · wydano ' +
+          amount +
+          ' pkt.',
+        [c.id, target.id],
+      );
+      return;
+    }
     const stored = storedItemSpell(item, input.key);
     if (stored && (input.slotLevel !== stored.slotLevel || input.ritual))
       throw new RuleError('Czar z pierścienia ma zapisany krąg i nie jest rzucany jako rytuał.');
@@ -642,9 +816,22 @@ export function performAction(
       )
     )
       throw new RuleError('Repelling Blast nie jest dostępny.');
+    if (
+      input.hadarBeam >= 0 &&
+      (spell.id !== 'eldritch-blast' ||
+        !c.progression?.choices.invocations?.includes('Grasp of Hadar') ||
+        !state.combat.active ||
+        state.combat.currentId !== c.id ||
+        c.turnUses.hadar ||
+        input.repelBeams.includes(input.hadarBeam) ||
+        input.hadarBeam >= targetCount(spell.targeting, spell.level, input.slotLevel, c.level))
+    )
+      throw new RuleError(
+        'Grasp of Hadar wymaga jednego promienia bez odepchnięcia we własnej turze.',
+      );
     if (spell.id === 'eldritch-blast') {
-      if (c.progression?.choices.invocations?.includes('Agonizing Blast'))
-        spell.dice.bonus += modifier(c.abilities.cha);
+      if (input.agonizing && c.progression?.choices.invocations?.includes('Agonizing Blast'))
+        spell.dice.bonus += modifier(abilityScore(c, 'cha'));
       if (c.progression?.choices.invocations?.includes('Eldritch Spear'))
         spell.targeting.rangeFeet = 300;
     }
@@ -658,6 +845,25 @@ export function performAction(
       input.targetIds.length !== targetCount(spell.targeting, spell.level, input.slotLevel, c.level)
     )
       throw new RuleError('Rozdziel wszystkie promienie zaklęcia między cele.');
+    let curseItemId: string | undefined;
+    if (spell.id === 'remove-curse') {
+      if (!planned || input.targetIds.length !== 1 || spell.level !== 3)
+        throw new RuleError('Wskaż jednego właściciela przeklętego przedmiotu.');
+      const victim = state.characters.find((t) => t.id === input.targetIds[0]);
+      const cursed = victim?.inventory.filter((i) => i.curse && itemActive(i)) ?? [];
+      const selected = input.curseItemId
+        ? cursed.find((i) => i.id === input.curseItemId)
+        : cursed.length === 1
+          ? cursed[0]
+          : undefined;
+      if (!selected)
+        throw new RuleError(
+          cursed.length
+            ? 'Wybierz jeden przeklęty przedmiot.'
+            : 'Cel nie jest związany z przeklętym przedmiotem.',
+        );
+      curseItemId = selected.id;
+    }
     if (spell.id === 'mage-armor') {
       spell.condition = 'mageArmor';
       spell.durationRounds = 4800;
@@ -665,7 +871,7 @@ export function performAction(
     }
     if (spell.id === 'enlarge-reduce') {
       spell.condition = input.sizeMode === 'reduce' ? 'reduced' : 'enlarged';
-      if (input.willing) spell.kind = 'utility';
+      if (input.willing || input.targetIds.every((id) => id === c.id)) spell.kind = 'utility';
     }
     if (
       spell.id === 'mage-armor' &&
@@ -721,6 +927,8 @@ export function performAction(
       if (input.metamagic === 'twinned') {
         if (!canTwin(c, spell, input.slotLevel))
           throw new RuleError('Tego zaklęcia na tym kręgu nie można użyć z Twinned Spell.');
+        if (input.targetIds.length !== 2 || new Set(input.targetIds).size !== 2)
+          throw new RuleError('Twinned Spell wymaga dwóch różnych celów.');
         spell.targeting.baseTargets = 2;
       }
       if (input.metamagic === 'quickened') {
@@ -744,7 +952,7 @@ export function performAction(
         throw new RuleError('Ta metamagia wymaga zaklęcia z rzutem obronnym.');
       if (
         input.metamagic === 'careful' &&
-        (input.protectedIds.length > Math.max(1, modifier(c.abilities.cha)) ||
+        (input.protectedIds.length > Math.max(1, modifier(abilityScore(c, 'cha'))) ||
           input.protectedIds.some((id) => !input.targetIds.includes(id)))
       )
         throw new RuleError('Careful Spell: wybierz do CHA chronionych celów zaklęcia.');
@@ -783,7 +991,7 @@ export function performAction(
         !pet.hp.current ||
         !a ||
         !b ||
-        Math.hypot(a.x - b.x, a.y - b.y) > state.scene.grid.size * 20 ||
+        feetDistance(a, b, state.scene.grid.size) > 100.01 ||
         !/^touch|^dotyk/i.test(spell.range)
       )
         throw new RuleError('Dostarczenie wymaga familiara do 100 stóp i zaklęcia dotykowego.');
@@ -803,7 +1011,19 @@ export function performAction(
             input.deliveryId,
           )
         : null;
-    if (item) {
+    if (item && input.ritual) throw new RuleError('Przedmiot nie pozwala na rytuał.');
+    if (item && input.itemSlot) {
+      if (
+        !item.forge?.slot ||
+        stored ||
+        !spell.level ||
+        input.slotLevel !== (item.forge.castLevel ?? spell.level) ||
+        input.slotLevel < spell.level ||
+        !c.slots[input.slotLevel - 1]?.remaining
+      )
+        throw new RuleError('Niedostępny slot dla przedmiotu.');
+      c.slots[input.slotLevel - 1].remaining--;
+    } else if (item) {
       if (stored)
         item.spellStoring!.spells = item.spellStoring!.spells.filter((s) => s.id !== stored.id);
       else {
@@ -838,25 +1058,7 @@ export function performAction(
     } else if (spell.level === 0 && input.slotLevel !== 0)
       throw new RuleError('Cantrip nie korzysta ze slotu.');
     if (!input.ritual) consumeAction(state, c, spell.cost, spell);
-    if (item?.charges?.destroyOnEmpty && item.charges.remaining === 0) {
-      const natural = die(20);
-      entry(state, c, randomUUID(), `Ostatni ładunek: ${item.name}`, {
-        kind: 'roll',
-        roll: {
-          label: `Zniszczenie: ${item.name}`,
-          mode: 'normal',
-          dice: [natural],
-          bonus: 0,
-          result: natural,
-          formula: '1d20 · na 1 przedmiot zostaje zniszczony',
-          groups: [{ label: 'Ostatni ładunek', sides: 20, dice: [natural], bonus: 0, sign: 1 }],
-        },
-      });
-      if (natural === 1) {
-        item.quantity = 0;
-        item.equipped = false;
-      }
-    }
+    checkLastCharge();
     for (const use of materials.uses)
       if (use.consumed) c.inventory.find((i) => i.id === use.itemId)!.quantity -= use.quantity;
     let concentrationId: string | null = null;
@@ -900,7 +1102,7 @@ export function performAction(
         state,
         c,
         input.requestId,
-        'Animate Dead · przywołano nieumarłego. Kontrola 24 godziny.',
+        `Animate Dead · krąg ${input.slotLevel} · ${input.undeadRenew ? 'odnowiono kontrolę' : 'ożywiono'} · liczba celów ${input.fictionalCorpse ? 1 : input.targetIds.length} · 24 h.`,
       );
       return;
     }
@@ -951,6 +1153,8 @@ export function performAction(
       characterId: c.id,
       empowered: input.metamagic === 'empowered',
       sourceId: spell.id,
+      curseItemId,
+      attackTags: spell.kind === 'attack' ? spellTags(spell) : undefined,
       sourceType: 'spell',
       magical: true,
       melee: spell.effectTags.includes('melee-spell-attack'),
@@ -962,6 +1166,8 @@ export function performAction(
       castId: input.requestId,
       slotLevel: input.slotLevel,
       reactionOpen: true,
+      ignoreHalfCover:
+        spell.kind === 'attack' && bonusTotal(c, 'spellHalfCover', spellTags(spell)) > 0,
       ignoreCover:
         spell.kind === 'attack' &&
         !spell.effectTags.includes('melee-spell-attack') &&
@@ -1072,7 +1278,9 @@ export function performAction(
         auto = input.slotLevel >= parentSlot,
         drawn = auto ? null : drawD20(state, c, 'ability', d20),
         natural = drawn?.natural ?? 0,
-        ability = stored?.abilityModifier ?? modifier(c.abilities[c.spellAbility]);
+        ability =
+          stored?.abilityModifier ??
+          modifier(abilityScore(c, item?.forge ? spellCastingAbility(c, spell) : c.spellAbility));
       action.reactionTo = parent!.id;
       action.counterSuccess = auto || natural + ability >= 10 + parentSlot;
       action.counterDC = 10 + parentSlot;
@@ -1137,7 +1345,7 @@ export function performAction(
         );
       }
     }
-    if (spell.kind === 'utility' && !spell.condition) action.targets = [];
+    if (spell.kind === 'utility' && !spell.condition && !curseItemId) action.targets = [];
     if (spell.kind === 'attack') {
       const targets = planned
         ? input.targetIds.filter((id) => !action.targets?.find((t) => t.id === id)?.applied)
@@ -1145,10 +1353,12 @@ export function performAction(
       targets.forEach((targetId, index) =>
         check(
           `Atak: ${label}`,
-          stored?.attackBonus ?? spellAttack(c, spell),
+          stored?.attackBonus ?? item?.forge?.attack ?? spellAttack(c, spell),
           stored
             ? `Pierścień: ${stored.casterName} · zapisany bonus ataku ${stored.attackBonus}`
-            : `${c.spellAbility.toUpperCase()} ${modifier(c.abilities[c.spellAbility])} + biegłość ${bonus} + pozostałe ${c.spellBonus}`,
+            : item?.forge
+              ? item.name + ' · atak zaklęciem ' + (item.forge.attack ?? spellAttack(c, spell))
+              : `${c.spellAbility.toUpperCase()} ${modifier(abilityScore(c, c.spellAbility))} + biegłość ${bonus} + pozostałe ${c.spellBonus}`,
           {
             ...action,
             genieWrath: input.genieWrath,
@@ -1171,9 +1381,11 @@ export function performAction(
                       ) - 5,
                     ),
                   )
-                : spell.id === 'eldritch-blast' && input.repelBeams.includes(index)
-                  ? 10
-                  : 0,
+                : spell.id === 'eldritch-blast' && input.hadarBeam === index
+                  ? -10
+                  : spell.id === 'eldritch-blast' && input.repelBeams.includes(index)
+                    ? 10
+                    : 0,
             parts: [
               ...action.parts,
               ...(targetId &&
@@ -1282,7 +1494,7 @@ export function performDamage(
       sneakEligibility(state, c, w, target?.id ?? '', source.roll?.mode ?? 'normal').ok
     ) {
       action.parts.push({
-        count: Math.ceil(level('rogue') / 2),
+        count: Math.ceil(rogueLevel(c) / 2),
         sides: '6',
         bonus: 0,
         type: w.damage.type,
@@ -1320,7 +1532,7 @@ export function performDamage(
       const pool = c.resources.find((r) => r.id === 'sorcery-points');
       if (pool?.remaining) {
         pool.remaining--;
-        empoweredAnchor.empoweredDiceLeft = Math.max(1, modifier(c.abilities.cha));
+        empoweredAnchor.empoweredDiceLeft = Math.max(1, modifier(abilityScore(c, 'cha')));
         c.revision++;
       } else empoweredAnchor.empoweredDiceLeft = 0;
     }
@@ -1330,6 +1542,21 @@ export function performDamage(
   const dice: number[] = [],
     details: string[] = [];
   const groups: RollGroup[] = [];
+  if (
+    action.critical &&
+    action.targets?.length === 1 &&
+    state.characters
+      .find((t) => t.id === action.targets![0].id)
+      ?.inventory.some(
+        (i) => itemActive(i) && i.features.some((f) => f.enabled && f.criticalProtection),
+      )
+  ) {
+    action.critical = false;
+    combatLog(state, 'Ochrona przed trafieniem krytycznym · zwykłe obrażenia', [
+      c.id,
+      action.targets[0].id,
+    ]);
+  }
   action.damageByType = [];
   let totalBonus = 0,
     total = 0;

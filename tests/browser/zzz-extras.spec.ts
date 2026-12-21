@@ -228,6 +228,7 @@ test('player turn ribbon, automatic Fey save advantage and right-click persisten
     .filter({ hasText: 'Lira · Charm Person' })
     .getByRole('button', { name: 'Rzuć save', exact: true })
     .click();
+  await page.getByRole('button', { name: 'Rzuty', exact: true }).click();
   const save = page
     .locator('.chat-entry')
     .filter({ hasText: 'Charm Person ·' })

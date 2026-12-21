@@ -45,6 +45,17 @@ function cast(key: string, options: object = {}) {
   return f;
 }
 describe('stage 20 character workshop and effects', () => {
+  it.each([
+    [8, 10],
+    [21, 10],
+    [23, 11],
+    [30, 15],
+  ])('concentration after %i damage uses DC %i', (damage, dc) => {
+    const { s, c } = cast('fly');
+    c.hp.current = c.hp.max = 80;
+    receiveDamage(s, c, damage, () => 10);
+    expect(s.combat.checks.at(-1)?.dc).toBe(dc);
+  });
   it('requires attunement before casting a spell granted by an item', () => {
     const { s, dm, c } = fixture();
     const item = inventoryItemSchema.parse({
@@ -181,7 +192,8 @@ describe('stage 20 character workshop and effects', () => {
     expect(s.scene.tokens.find((t) => t.id === c.id)?.footprint).toBe(1);
   });
   it('reduces to Small while retaining the correct one-square rules footprint', () => {
-    const { s, c } = cast('enlarge-reduce', { sizeMode: 'reduce' });
+    const { s, c } = cast('enlarge-reduce', { sizeMode: 'reduce', willing: false });
+    expect(s.combat.checks).toHaveLength(0);
     const token = s.scene.tokens.find((t) => t.id === c.id)!;
     expect(token.footprint).toBe(1);
     expect(token.visualScale).toBe(0.75);
@@ -196,6 +208,29 @@ describe('stage 20 character workshop and effects', () => {
     expect(c.concentration).toBeNull();
     expect(c.flight.active).toBe(false);
   });
+  it('keeps declared winged flight after Fly ends and allows landing independently', () => {
+    const { s, c } = cast('fly');
+    const token = s.scene.tokens.find((t) => t.id === c.id)!;
+    token.naturalFlight = true;
+    endConcentration(s, c.id);
+    syncEffectState(s);
+    expect(c.flight.active).toBe(false);
+    expect(token.flying).toBe(true);
+    token.naturalFlight = false;
+    syncEffectState(s);
+    expect(token.flying).toBe(false);
+  });
+  it('applies magical size changes on top of the declared map size without editing the sheet', () => {
+    const { s, c } = cast('enlarge-reduce');
+    const token = s.scene.tokens.find((t) => t.id === c.id)!;
+    token.declaredSize = 'tiny';
+    syncEffectState(s);
+    expect(token.visualScale).toBe(0.75);
+    endConcentration(s, c.id);
+    syncEffectState(s);
+    expect(token.footprint).toBe(0.5);
+    expect(c.size).toBe('medium');
+  });
   it('creates undead from a valid corpse once and permits a narrative corpse', () => {
     const { s, c } = fixture(),
       corpse = blankCharacter('borin', 'dm', 'Zwłoki');
@@ -206,12 +241,19 @@ describe('stage 20 character workshop and effects', () => {
       token = s.scene.tokens.find((t) => t.id === corpse.id)!;
     token.x = origin.x + s.scene.grid.size;
     token.y = origin.y;
+    expect(() => animateDead(s, c, [corpse.id, corpse.id], 'zombie', false, 4)).toThrow(
+      'tylko raz',
+    );
     animateDead(s, c, [corpse.id], 'zombie', false, 3);
     expect(s.characters.at(-1)?.creatureType).toBe('undead');
     expect(token.visible).toBe(false);
     expect(() => animateDead(s, c, [corpse.id], 'zombie', false, 3)).toThrow();
     animateDead(s, c, [], 'skeleton', true, 3);
     expect(s.characters.at(-1)?.name).toContain('Szkielet');
+    expect(s.characters.at(-1)?.weapons.find((w) => w.ammunition === 'arrows')?.range).toBe(
+      '80/320 stóp',
+    );
+    expect(s.characters.at(-1)?.inventory[0].quantity).toBe(20);
   });
   it('normalizes spell schools including ritual suffixes', () => {
     expect(schoolKey('Divination (ritual)')).toBe('divination');

@@ -57,7 +57,10 @@ async function createHero(
     await builder.getByLabel('Precision Attack', { exact: true }).check();
     await builder.getByLabel('Trip Attack', { exact: true }).check();
   }
-  if (lucky) await builder.getByLabel('Lucky', { exact: true }).check();
+  if (lucky) {
+    await builder.getByLabel('Rodzaj ASI fighter 4', { exact: true }).selectOption('feat');
+    await builder.getByLabel('Feat fighter 4', { exact: true }).selectOption('lucky');
+  }
   await builder.getByRole('button', { name: 'Dalej', exact: true }).click();
   await builder.getByRole('button', { name: 'Utwórz postać', exact: true }).click();
   await expect(builder).toHaveCount(0);
@@ -86,6 +89,7 @@ test('neutral themes persist and the left dice drawer detaches into a synchroniz
   const dice = await open;
   await expect(dice.getByLabel('Formuła rzutu')).toBeVisible();
   await dice.getByLabel('Formuła rzutu').fill('3d6+7');
+  await page.getByRole('button', { name: 'Rzuty', exact: true }).click();
   await dice.locator('.dice-expression').getByRole('button', { name: 'Rzuć', exact: true }).click();
   await expect(page.locator('.chat-entry').filter({ hasText: 'Rzut 3d6+7' }).last()).toBeVisible();
   await dice.close();
@@ -118,7 +122,10 @@ test('character builder, player-owned summons, pact rests and charged items work
     'Szept Veli · Summon',
   ]);
   await section(page, 'Spellbook');
-  await page.getByRole('button', { name: 'Biblioteka', exact: true }).click();
+  await page
+    .getByTestId('character-workspace')
+    .getByRole('button', { name: 'Biblioteka', exact: true })
+    .click();
   await page.locator('.spell-library').getByRole('button').filter({ hasText: 'Sleep' }).click();
   await page
     .getByTestId('spell-sleep')
@@ -150,7 +157,12 @@ test('character builder, player-owned summons, pact rests and charged items work
   await page.getByLabel('Pozostałe ładunki', { exact: true }).fill('1');
   await page.getByLabel('Ostatni ładunek: zniszczenie na 1 z d20', { exact: true }).uncheck();
   await page.getByRole('button', { name: 'Zapisz przedmiot', exact: true }).click();
-  await page.getByRole('button', { name: 'Rzuć z przedmiotu', exact: true }).click();
+  const castItem = page.getByRole('button', { name: 'Rzuć z przedmiotu', exact: true });
+  await expect(castItem).toBeDisabled();
+  const attunement = page.getByRole('checkbox', { name: /Wand of Fireballs/ });
+  await attunement.click();
+  await expect(attunement).toBeChecked();
+  await castItem.click();
   await expect(composer.getByLabel('Źródło slotu')).toHaveValue('item');
   await page.getByTestId(`token-${id}`).click();
   await page
@@ -273,6 +285,9 @@ test('a player can download a self-contained character workshop and level up wit
     .click();
   await local.getByRole('button', { name: 'Awans / multiclass', exact: true }).click();
   const builder = local.getByRole('dialog', { name: 'Awans postaci', exact: true });
+  await builder.getByRole('button', { name: /Wybory i cechy/ }).click();
+  await builder.getByLabel('Rodzaj ASI warlock 4', { exact: true }).selectOption('asi');
+  await builder.getByLabel('ASI warlock 4 1', { exact: true }).selectOption('cha');
   await builder.getByRole('button', { name: /Podsumowanie/ }).click();
   await builder.getByRole('button', { name: 'Zatwierdź awans', exact: true }).click();
   await expect(builder).toHaveCount(0);

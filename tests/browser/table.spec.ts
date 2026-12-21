@@ -106,10 +106,12 @@ test('two browser sessions share map movement, ownership, rolls, reconnection an
   await player.reload();
   await mapReady(player);
   await expect(player.getByTestId('token-lira')).toHaveAttribute('data-x', '504');
+  await player.getByRole('button', { name: 'Rzuty', exact: true }).click();
   await expect(player.locator('.roll-card')).toHaveCount(1);
   await expect(player.locator('.roll-value')).toHaveText(hostRoll);
 
   // The DM can conceal a unit; the player receives a filtered world.
+  await player.getByRole('button', { name: /^Jednostki/ }).click();
   await page.getByRole('button', { name: /^Jednostki/ }).click();
   await page.getByTestId('token-kobold-1').click();
   await page.getByRole('button', { name: 'Ukryj przed graczami' }).click();
@@ -156,9 +158,9 @@ test('layout remains usable on a narrow screen and incorrect invitations are rej
   page,
 }) => {
   await page.goto('/?join=not-a-valid-invitation');
-  await expect(
-    page.getByText('Zaproszenie jest nieprawidłowe. Poproś DM-a o nowy link.'),
-  ).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveText(
+    'Zaproszenie jest nieprawidłowe lub zostało zastąpione. Poproś DM-a o aktualny link.',
+  );
   await page.evaluate(() => sessionStorage.clear());
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');

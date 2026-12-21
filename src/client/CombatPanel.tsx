@@ -1,4 +1,13 @@
+import { itemSpell, itemPowers } from '../shared/magic-items';
+import { rogueLevel } from '../shared/combat-awareness';
+import { itemUseKey, ruleText } from '../shared/item-rules';
+import { itemActive, offhandEligible } from '../shared/character-extras';
+import { ArcaneSigil } from './ArcaneSigil';
+import { metamagicEligible, metamagicNames, metamagicCost, type Metamagic } from '../shared/magic';
+import { SpellSigil } from './SpellTags';
+import { genieKind, wrathAvailable } from '../shared/attack-riders';
 import { useState } from 'react';
+import { PanelGrip } from './TableTools';
 import {
   ArrowDown,
   EyeOff,
@@ -42,6 +51,7 @@ const conditionIcons = {
   unconscious: Skull,
   haste: Zap,
   lethargy: Snowflake,
+  resistance: Shield,
   burning: Sparkles,
   blessed: Sparkles,
   hexed: Skull,
@@ -158,6 +168,18 @@ export function CombatPanel({
     s.characters.find((c) => c.id === combat.currentId) ??
     s.characters.find((c) => combat.actors.some((a) => a.id === c.id));
   const actor = combat.actors.find((a) => a.id === c?.id);
+  const [modifier, setModifier] = useState<{ owner: string; meta?: Metamagic; maneuver?: string }>({
+    owner: '',
+  });
+  const meta = modifier.owner === c?.id ? modifier.meta : undefined;
+  const maneuver = modifier.owner === c?.id ? modifier.maneuver : undefined;
+  const sp = c?.resources.find((r) => r.id === 'sorcery-points'),
+    dice = c?.resources.find((r) => r.id === 'superiority');
+  const compatible = (spell: import('../shared/characters').Spell) =>
+    !!c &&
+    !!meta &&
+    metamagicEligible(c, spell, spell.level, meta) &&
+    (sp?.remaining ?? 0) >= metamagicCost(meta, spell.level);
   const [expanded, setExpanded] = useState(true),
     [amount, setAmount] = useState(1),
     [details, setDetails] = useState(false);
@@ -192,7 +214,7 @@ export function CombatPanel({
     <section className="combat-hud" aria-label="Panel walki">
       <header>
         <span className="combat-live" />
-        <div>
+        <div className="turn-caption">
           <strong>RUNDA {combat.round}</strong>
           <small>Tura: {turnName}</small>
         </div>
@@ -247,10 +269,14 @@ export function CombatPanel({
                   <div>
                     <Heart size={14} />
                     <strong data-testid="combat-hp">
-                      {c.hp.current}
-                      <small>/{c.hp.max}</small>
+                      {c.wildShape?.hp ?? c.hp.current}
+                      <small>/{c.wildShape?.maxHP ?? c.hp.max}</small>
                     </strong>
-                    <span>+{c.hp.temp} tymcz.</span>
+                    <span>
+                      {c.wildShape
+                        ? 'Forma · ' + c.hp.current + ' HP baz.'
+                        : '+' + c.hp.temp + ' tymcz.'}
+                    </span>
                   </div>
                   <div>
                     <Shield size={14} />
@@ -273,13 +299,15 @@ export function CombatPanel({
                     (slot, i) =>
                       slot.max > 0 && (
                         <span key={i} title={`Krąg ${i + 1}: ${slot.remaining}/${slot.max}`}>
-                          <small>KRĄG {i + 1}</small>
-                          <b>
-                            {slot.remaining}/{slot.max}
-                          </b>
-                          <i>
-                            {'●'.repeat(Math.min(slot.remaining, 8))}
-                            {'○'.repeat(Math.min(slot.max - slot.remaining, 8))}
+                          <small>
+                            {['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'][i]}
+                          </small>
+                          <i
+                            aria-label={'Krąg ' + (i + 1) + ' · ' + slot.remaining + '/' + slot.max}
+                          >
+                            {Array.from({ length: slot.max }, (_, j) => (
+                              <em key={j} className={j < slot.remaining ? 'filled' : ''} />
+                            ))}
                           </i>
                         </span>
                       ),
@@ -306,12 +334,121 @@ export function CombatPanel({
                     </button>
                   ))}
                 </div>
+                {(dm || s.characters.some((c) => c.id === combat.currentId)) && (
+                  <button
+                    className="button primary wide next-turn"
+                    aria-label={dm ? 'Następna tura' : 'Zakończ turę'}
+                    disabled={busy || combat.phase === 'initiative'}
+                    onClick={() => void send({ kind: 'next' })}
+                  >
+                    {dm ? 'Następna tura' : 'Zakończ turę'} →
+                  </button>
+                )}
+                <div className="resource-chips" aria-label="Pozostałe zasoby">
+                  {c.resources.map((r) => (
+                    <span
+                      key={r.id}
+                      className={r.remaining ? '' : 'empty'}
+                      title={
+                        r.description +
+                        ' · ' +
+                        {
+                          short: 'krótki odpoczynek',
+                          long: 'długi odpoczynek',
+                          dawn: 'świt',
+                          none: 'ręcznie',
+                        }[r.recharge]
+                      }
+                    >
+                      {r.name}{' '}
+                      <b>
+                        {r.remaining}/{r.max === 999 ? '∞' : r.max}
+                      </b>
+                    </span>
+                  ))}
+                  {c.pactSlots.max > 0 && (
+                    <span>
+                      Pakt · krąg {c.pactSlots.level}{' '}
+                      <b>
+                        {c.pactSlots.remaining}/{c.pactSlots.max}
+                      </b>
+                    </span>
+                  )}
+                  {rogueLevel(c) > 0 && (
+                    <span>
+                      Sneak Attack{' '}
+                      <b>
+                        {c.turnUses.sneak === combat.round + ':' + combat.currentId
+                          ? 'zużyty'
+                          : 'gotowy'}
+                      </b>
+                    </span>
+                  )}
+                </div>
               </div>
+              {!c.wildShape &&
+                c.inventory.filter(itemActive).flatMap(
+                  (i) =>
+                    i.hitRules
+                      ?.filter((r) => r.enabled)
+                      .map((r, n) => (
+                        <details className="item-rule-state" key={itemUseKey(i.id, r)}>
+                          <summary>
+                            {i.name}
+                            {(i.hitRules?.length ?? 0) > 1 ? ' · ' + (n + 1) : ''}{' '}
+                            <b>
+                              {actor.usedItemRules?.includes(itemUseKey(i.id, r))
+                                ? 'Wykorzystano'
+                                : r.frequency === 'own' && combat.currentId !== c.id
+                                  ? 'Poza turą'
+                                  : 'Aktywny'}
+                            </b>
+                          </summary>
+                          {ruleText(r)}
+                        </details>
+                      )) ?? [],
+                )}
               <p className="combat-movement">
                 Ruch: {Math.max(0, movementBudget(c, combat) - actor.moved).toFixed(0)} /{' '}
                 {movementBudget(c, combat)} stóp
                 {actor.attackAction ? ' · Akcja Atak rozpoczęta' : ''}
               </p>
+              <SpecialActions
+                combatBar
+                key={`special-${c.id}`}
+                session={session}
+                character={c}
+                notify={notify}
+                intent={intent}
+              />
+              {genieKind(c) || c.progression?.choices.invocations?.includes('Grasp of Hadar') ? (
+                <div className="class-glance">
+                  {genieKind(c) && (
+                    <div>
+                      Genie’s Wrath · {genieKind(c)}{' '}
+                      <b>
+                        {wrathAvailable(s, c)
+                          ? 'Gotowe'
+                          : combat.currentId === c.id
+                            ? 'Wykorzystano'
+                            : 'Poza turą'}
+                      </b>
+                    </div>
+                  )}
+                  {c.progression?.choices.invocations?.includes('Grasp of Hadar') && (
+                    <div>
+                      Grasp of Hadar{' '}
+                      <b>
+                        {c.turnUses.hadar
+                          ? 'Wykorzystano'
+                          : combat.currentId === c.id
+                            ? 'Gotowe'
+                            : 'Poza turą'}
+                      </b>
+                    </div>
+                  )}
+                </div>
+              ) : null}
               <div className="combat-statuses">
                 {combat.effects
                   .filter((e) => e.actorId === c.id)
@@ -344,17 +481,113 @@ export function CombatPanel({
                   </button>
                 </div>
               )}
+              {(sp || dice) && (
+                <div className="techniques">
+                  {(Object.keys(metamagicNames) as Exclude<Metamagic, 'none'>[])
+                    .filter((k) => sp?.selections.includes(metamagicNames[k]))
+                    .map((k) => (
+                      <button
+                        key={k}
+                        aria-pressed={meta === k}
+                        onClick={() =>
+                          setModifier({ owner: c.id, meta: meta === k ? undefined : k })
+                        }
+                      >
+                        <ArcaneSigil
+                          identity={k}
+                          label={metamagicNames[k]}
+                          tag="force"
+                          motif={k === 'twinned' ? 'mirror' : k === 'quickened' ? 'clock' : 'star'}
+                        />
+                        {metamagicNames[k]}
+                      </button>
+                    ))}
+                  {dice?.selections
+                    .filter((m) =>
+                      [
+                        'Precision Attack',
+                        'Trip Attack',
+                        'Menacing Attack',
+                        'Disarming Attack',
+                        'Pushing Attack',
+                      ].includes(m),
+                    )
+                    .map((m) => (
+                      <button
+                        key={m}
+                        disabled={!dice.remaining}
+                        aria-pressed={maneuver === m}
+                        onClick={() =>
+                          setModifier({ owner: c.id, maneuver: maneuver === m ? undefined : m })
+                        }
+                      >
+                        <ArcaneSigil
+                          identity={m}
+                          label={m}
+                          tag="gold"
+                          motif={
+                            m === 'Precision Attack'
+                              ? 'eye'
+                              : m === 'Trip Attack'
+                                ? 'wing'
+                                : m === 'Disarming Attack'
+                                  ? 'hand'
+                                  : 'sword'
+                          }
+                        />
+                        {m}
+                      </button>
+                    ))}
+                </div>
+              )}
+              {(meta || maneuver) && (
+                <small className="mode-note">
+                  {meta
+                    ? 'Podświetlone czary obsługują wybraną metamagię.'
+                    : 'Wybierz broń do manewru.'}
+                </small>
+              )}
               <div className="combat-action-list">
+                {actor.bonus &&
+                  actor.attackAction &&
+                  combat.currentId === c.id &&
+                  c.weapons
+                    .filter((w) => offhandEligible(c, w, actor.attackWeapons))
+                    .map((w) => (
+                      <button
+                        key={'offhand-' + w.id}
+                        disabled={busy}
+                        className="combat-action empowered"
+                        onClick={() =>
+                          intent({ characterId: c.id, kind: 'weapon', key: w.id, offhand: true })
+                        }
+                      >
+                        <Sword size={14} />
+                        <span>
+                          {w.name}
+                          <small>Druga ręka · bonus akcja</small>
+                        </span>
+                      </button>
+                    ))}
                 {c.weapons
                   .filter((w) => w.equipped)
                   .map((w) => (
                     <button
-                      className="combat-action"
+                      className={'combat-action' + (maneuver ? ' empowered' : '')}
                       key={w.id}
                       disabled={busy}
-                      onClick={() => intent({ characterId: c.id, kind: 'weapon', key: w.id })}
+                      onClick={() =>
+                        intent({ characterId: c.id, kind: 'weapon', key: w.id, maneuver })
+                      }
                     >
-                      <Sword size={14} />
+                      <ArcaneSigil
+                        identity={w.id}
+                        motif={
+                          /kostur|staff/i.test(w.name) ? 'staff' : w.ranged ? 'arrow' : 'sword'
+                        }
+                        label={w.name}
+                        tag="gold"
+                      />
                       <span>
                         {w.name}
                         <small>Akcja Atak</small>
@@ -362,16 +595,87 @@ export function CombatPanel({
                       <b>Atak →</b>
                     </button>
                   ))}
+                {!c.wildShape &&
+                  c.inventory
+                    .filter(itemActive)
+                    .flatMap(itemPowers)
+                    .map((i) => {
+                      const spell = itemSpell(i, i.grantedSpell),
+                        pool = i.charges;
+                      if (!spell || !pool) return null;
+                      const slot =
+                        i.forge?.slot &&
+                        spell.level > 0 &&
+                        c.slots[(i.forge.castLevel ?? spell.level) - 1]?.remaining;
+                      return (
+                        <button
+                          key={i.id + ':' + spell.id}
+                          className="combat-action"
+                          disabled={
+                            busy || (pool.remaining < (i.chargeCasting?.baseCost ?? 1) && !slot)
+                          }
+                          onClick={() =>
+                            intent({
+                              characterId: c.id,
+                              kind: 'spell',
+                              key: spell.id,
+                              slotSource: 'item',
+                              itemId: i.id,
+                              slotLevel: spell.level,
+                            })
+                          }
+                        >
+                          <SpellSigil spell={spell} />
+                          <span>
+                            {spell.name}
+                            <small>
+                              {i.name} ·{' '}
+                              {itemPowers(c.inventory.find((v) => v.id === i.id)!).filter(
+                                (v) => v.charges === pool,
+                              ).length > 1
+                                ? 'wspólna · '
+                                : ''}
+                              {i.forge?.onKill
+                                ? 'zabicie'
+                                : {
+                                    short: 'krótki odp.',
+                                    long: 'długi odp.',
+                                    dawn: 'świt',
+                                    none: 'bez odnowy',
+                                  }[pool.recharge]}
+                              {slot ? ' · slot' : ''}
+                            </small>
+                          </span>
+                          <b>
+                            {pool.remaining}/{pool.max}
+                          </b>
+                        </button>
+                      );
+                    })}
                 {c.spells
-                  .filter((spell) => spell.prepared && c.pinned.includes(`spell:${spell.id}`))
+                  .filter(
+                    (spell) =>
+                      spell.prepared &&
+                      (compatible(spell) || c.pinned.includes(`spell:${spell.id}`)),
+                  )
                   .map((spell) => (
                     <button
-                      className="combat-action"
+                      className={
+                        'combat-action' +
+                        (compatible(spell) ? ' empowered' : meta ? ' muted-spell' : '')
+                      }
                       key={spell.id}
                       disabled={busy}
-                      onClick={() => intent({ characterId: c.id, kind: 'spell', key: spell.id })}
+                      onClick={() =>
+                        intent({
+                          characterId: c.id,
+                          kind: 'spell',
+                          key: spell.id,
+                          metamagic: compatible(spell) ? meta : undefined,
+                        })
+                      }
                     >
-                      <Sparkles size={14} />
+                      <SpellSigil spell={spell} />
                       <span>
                         {spell.name}
                         <small>
@@ -420,12 +724,15 @@ export function CombatPanel({
               >
                 Cofnij ruch do początku tury
               </button>
-              <CharacterSystems key={c.id} c={c} session={session} notify={notify} compact />
+              <details className="manual-pools">
+                <summary>Zasoby i zdolności · szczegóły</summary>
+                <CharacterSystems key={c.id} c={c} session={session} notify={notify} compact />
+              </details>
               <EffectStrip session={session} character={c} notify={notify} />
               {actor.hasteAction && (
                 <span className="haste-budget">Haste · dodatkowa akcja dostępna</span>
               )}
-              <SpecialActions session={session} character={c} notify={notify} />
+
               <FamiliarControls session={session} character={c} notify={notify} />
               <details className="combat-summons">
                 <summary>Summony i towarzysze</summary>
@@ -617,20 +924,23 @@ export function CombatPanel({
               )}
             </>
           ) : (
-            <p className="field-note">
-              Wybierz własną jednostkę. DM ma dostęp do kart wszystkich uczestników.
-            </p>
+            <>
+              {(dm || s.characters.some((c) => c.id === combat.currentId)) && (
+                <button
+                  className="button primary wide next-turn"
+                  aria-label={dm ? 'Następna tura' : 'Zakończ turę'}
+                  disabled={busy || combat.phase === 'initiative'}
+                  onClick={() => void send({ kind: 'next' })}
+                >
+                  {dm ? 'Następna tura' : 'Zakończ turę'} →
+                </button>
+              )}
+              <p className="field-note">
+                Wybierz własną jednostkę. DM ma dostęp do kart wszystkich uczestników.
+              </p>
+            </>
           )}
-          {(dm || s.characters.some((c) => c.id === combat.currentId)) && (
-            <button
-              className="button primary wide next-turn"
-              aria-label={dm ? 'Następna tura' : 'Zakończ turę'}
-              disabled={busy || combat.phase === 'initiative'}
-              onClick={() => void send({ kind: 'next' })}
-            >
-              {dm ? 'Następna tura' : 'Zakończ turę'} →
-            </button>
-          )}
+
           {dm && (
             <div className="combat-settings">
               <label>
@@ -695,6 +1005,7 @@ export function CombatChecks({
         <strong>
           {checks.length} testów · {pending.length} działań
         </strong>
+        <PanelGrip />
         <button
           className="icon-button"
           aria-label="Zwiń rozstrzygnięcia"

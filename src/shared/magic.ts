@@ -10,7 +10,15 @@ export function canTwin(c: Character, spell: Spell, slot: number) {
 }
 export const twinFlag = (spell: Spell) =>
   spell.twinnable ??
-  ['ray-of-frost', 'hold-person', 'charm-person', 'invisibility', 'cure-wounds'].includes(spell.id);
+  // Table rule: allow Fire Bolt when aimed at two creatures.
+  [
+    'fire-bolt',
+    'ray-of-frost',
+    'hold-person',
+    'charm-person',
+    'invisibility',
+    'cure-wounds',
+  ].includes(spell.canonicalId ?? spell.id);
 export const metamagicCost = (meta: string, slot: number) =>
   meta === 'twinned'
     ? Math.max(1, slot)

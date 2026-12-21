@@ -1,3 +1,4 @@
+import { bonusTotal } from './character-extras.js';
 import type { Character } from './characters.js';
 import type { Combat } from './combat.js';
 export const hasEffect = (combat: Combat, id: string, condition: string) =>
@@ -7,7 +8,11 @@ export function effectiveSpeed(c: Character, combat: Combat) {
     ? 0
     : Math.max(
         0,
-        (c.flight.active && hasEffect(combat, c.id, 'flying') ? 60 : c.speed) -
+        (c.flight.active && hasEffect(combat, c.id, 'flying')
+          ? 60
+          : c.flight.active
+            ? c.speed
+            : Math.max(c.speed + bonusTotal(c, 'speed'), bonusTotal(c, 'minSpeed'))) -
           (hasEffect(combat, c.id, 'slowed') ? 10 : 0),
       ) * (hasEffect(combat, c.id, 'haste') ? 2 : 1);
 }

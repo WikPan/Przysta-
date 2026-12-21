@@ -7,11 +7,12 @@ import type { Snapshot } from '../../src/shared/model';
 
 test('equipment overview and class modifiers remain usable without spending resources', async ({
   page,
+  baseURL,
 }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const local = await (await page.request.get('/api/local-session')).json();
-  const socket = io('http://127.0.0.1:3211', {
+  const socket = io(baseURL!, {
     auth: { credential: local.credential },
     transports: ['websocket'],
     autoConnect: false,

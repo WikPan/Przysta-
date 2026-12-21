@@ -1,3 +1,6 @@
+import { itemPowers, itemSpell } from '../shared/magic-items';
+import { tagLabels } from '../shared/item-rules';
+import { WeaponForge } from './WeaponForge';
 import { ItemSigil } from './ArcaneSigil';
 import { HoverCard } from './Inspect';
 import { SpellPreview } from './SpellPreview';
@@ -202,6 +205,9 @@ export function LibraryPanel({
     [reference, setReference] = useState<ReferenceSpell[]>([]),
     [chapters, setChapters] = useState<{ id: string; name: string; text: string }[]>([]),
     [loadError, setLoadError] = useState(''),
+    [forge, setForge] = useState<false | true | import('../shared/item-catalog').CatalogItem>(
+      false,
+    ),
     [creating, setCreating] = useState(false),
     [busy, setBusy] = useState(false),
     [shared, setShared] = useState(false),
@@ -301,7 +307,9 @@ export function LibraryPanel({
         (e) =>
           e.name.toLowerCase().includes(query.toLowerCase()) ||
           e.tags.some((t) =>
-            `${t} ${spellTagNames[t] ?? ''}`.toLowerCase().includes(query.toLowerCase()),
+            `${t} ${tagLabels[t] ?? spellTagNames[t] ?? ''}`
+              .toLowerCase()
+              .includes(query.toLowerCase()),
           ),
       )
       .filter((e) => level === 'all' || Number(e.data.level) === Number(level))
@@ -339,6 +347,11 @@ export function LibraryPanel({
     const id = await send({ kind: 'save', entry });
     if (id) {
       setCreating(false);
+      if (forge) {
+        setForge(false);
+        setQuery('');
+        setCategory('all');
+      }
       setScope('own');
       setChosen(String(id));
       notify('Wpis zapisany w Twoim kompendium.');
@@ -352,7 +365,29 @@ export function LibraryPanel({
           <h1>Kompendium</h1>
           <p>Przeglądaj zasady i szablony. Własne wpisy są prywatne, dopóki ich nie udostępnisz.</p>
         </div>
-        {['spell', 'item', 'creature'].includes(kind) && (
+        {kind === 'item' && (
+          <button className="button primary" onClick={() => setForge(true)}>
+            <Sword size={16} />
+            Kuźnia przedmiotów
+          </button>
+        )}
+        {forge && (
+          <WeaponForge
+            key={forge === true ? 'blank' : forge.item.id}
+            creatures={[
+              ...creatureCatalog,
+              ...(s.compendium ?? []).filter((e) => e.kind === 'creature'),
+            ]}
+            load={setForge}
+            seed={forge === true ? undefined : forge}
+            busy={busy}
+            close={() => setForge(false)}
+            save={(item, weapon) =>
+              saveEntry({ ...item, ...(weapon ? { weapon } : {}) }, item.name, item.tags, false)
+            }
+          />
+        )}
+        {['spell', 'creature'].includes(kind) && (
           <button
             className="button primary"
             onClick={() => {
@@ -580,7 +615,11 @@ export function LibraryPanel({
                   ) : (
                     <div className="tag-cloud">
                       {[...new Set(current.tags)].map((tag) => (
-                        <span key={tag}>{tag}</span>
+                        <span key={tag} title={tag}>
+                          {current.kind === 'item' && Object.hasOwn(tagLabels, tag)
+                            ? tagLabels[tag]
+                            : tag}
+                        </span>
                       ))}
                     </div>
                   )}
@@ -617,6 +656,11 @@ export function LibraryPanel({
                   )}
                   {current.kind === 'item' && (
                     <div className="reference-stats">
+                      {current.data.weapon ||
+                      current.data.grantedSpell ||
+                      current.data.consumable ? (
+                        <ForgeStats data={current.data} />
+                      ) : null}
                       {String(current.data.weight)} lb / szt. · {String(current.data.unitValueGP)}{' '}
                       gp
                     </div>
@@ -710,6 +754,21 @@ export function LibraryPanel({
                       <button
                         className="text-button"
                         onClick={() => {
+                          if (
+                            current.ownerId === 'srd' ||
+                            current.data.layout ||
+                            current.data.weapon ||
+                            current.data.grantedSpell ||
+                            current.data.consumable
+                          ) {
+                            setForge({
+                              item: inventoryItemSchema.parse(current.data),
+                              weapon: current.data.weapon
+                                ? weaponSchema.parse(current.data.weapon)
+                                : undefined,
+                            });
+                            return;
+                          }
                           setItemDraft(
                             inventoryItemSchema.parse({ ...current.data, id: createId() }),
                           );
@@ -926,6 +985,47 @@ export function LibraryPanel({
         </a>
       </footer>
     </section>
+  );
+}
+function ForgeStats({ data }: { data: Entry['data'] }) {
+  const w = data.weapon ? weaponSchema.parse(data.weapon) : undefined,
+    i = inventoryItemSchema.parse(data);
+  return (
+    <div>
+      {w && (
+        <strong>
+          {[w.damage, ...(w.extraDamage ? [w.extraDamage] : []), ...(w.additionalDamage ?? [])]
+            .map((d) => d.count + 'd' + d.sides + ' ' + (damageNames[d.type] ?? d.type))
+            .join(' + ')}
+          {w.attackBonus ? ' · +' + w.attackBonus + ' do ataku i obrażeń' : ''}
+        </strong>
+      )}
+      {i.consumable && (
+        <p>
+          {i.quantity} ×{' '}
+          {i.consumable.rounds ? i.consumable.rounds + ' rund' : i.consumable.expression} ·
+          jednorazowe
+        </p>
+      )}
+      {itemPowers(i).map(
+        (power, n) =>
+          power.charges && (
+            <p key={power.grantedSpell}>
+              {itemSpell(power, power.grantedSpell)?.name} · {power.charges.max} pkt ·{' '}
+              {n && !i.extraPowers?.[n - 1]?.pool
+                ? 'wspólna pula'
+                : power.forge?.onKill
+                  ? 'zabicie stwora'
+                  : {
+                      short: 'krótki odpoczynek',
+                      long: 'długi odpoczynek',
+                      dawn: 'świt',
+                      none: 'ręcznie',
+                    }[power.charges.recharge]}
+            </p>
+          ),
+      )}
+    </div>
   );
 }
 function ItemTemplateForm({

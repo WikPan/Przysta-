@@ -499,7 +499,7 @@ export function developmentErrors(p: Progression, scores: Character['abilities']
       if (req && (warlock < req[0] || (req[1] && p.choices.pact?.[0] !== req[1])))
         errors.push(`Niespełnione warunki inwokacji: ${id}.`);
       if (
-        ['Agonizing Blast', 'Eldritch Spear', 'Repelling Blast'].includes(id) &&
+        ['Agonizing Blast', 'Eldritch Spear', 'Repelling Blast', 'Grasp of Hadar'].includes(id) &&
         !p.choices['spells:warlock']?.includes('eldritch-blast')
       )
         errors.push(`${id} wymaga Eldritch Blast.`);

@@ -1,6 +1,7 @@
 import type { Scene } from './model.js';
 import type { Combat, Area } from './combat.js';
-type Point = { x: number; y: number };
+import { feetDistance } from './combat.js';
+type Point = { x: number; y: number; altitude?: number };
 function insideInterval(area: Area, from: Point, to: Point, size: number): [number, number] | null {
   if (area.shape !== 'circle') return null;
   const dx = to.x - from.x,
@@ -25,7 +26,11 @@ export function movementTrace(
   to: Point,
   flying = false,
 ) {
-  const distance = (Math.hypot(to.x - from.x, to.y - from.y) / scene.grid.size) * 5,
+  const distance = feetDistance(
+      from,
+      { ...to, altitude: to.altitude ?? from.altitude },
+      scene.grid.size,
+    ),
     intervals: [number, number][] = [],
     zones: { id: string; distance: number }[] = [];
   if (!flying)

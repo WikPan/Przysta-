@@ -1,3 +1,4 @@
+import { abilityScore, bonusTotal } from '../shared/character-extras.js';
 import { useState } from 'react';
 import { FlaskConical, Footprints, PackageOpen, ArrowUpRight } from 'lucide-react';
 import type { Character } from '../shared/characters';
@@ -37,7 +38,9 @@ export function QuickUtilities({
   };
   const potions = c.inventory.filter(
       (i) =>
-        i.quantity > 0 && (i.category === 'potion' || i.tags?.includes('potion') || i.consumable),
+        !i.inactiveDose &&
+        i.quantity > 0 &&
+        (i.category === 'potion' || i.tags?.includes('potion') || i.consumable),
     ),
     throws = c.inventory.filter((i) => i.quantity > 0 && i.tags?.includes('improvised'));
   return (
@@ -60,13 +63,20 @@ export function QuickUtilities({
       </nav>
       {tab === 'actions' && (
         <>
-          <SpecialActions session={session} character={c} notify={notify} />
+          <SpecialActions intent={onIntent} session={session} character={c} notify={notify} />
           <div className="jump-card">
             <ArrowUpRight size={19} />
             <div>
               <b>Skok w dal</b>
               <small>
-                Z miejsca: {c.abilities.str / 2} stóp · z rozbiegu: {c.abilities.str} stóp
+                Z miejsca:{' '}
+                {((abilityScore(c, 'str') * Math.max(1, bonusTotal(c, 'jumpMultiplier'))) / 2) *
+                  (s.combat.actors.find((a) => a.id === c.id)?.windStep ? 2 : 1)}{' '}
+                stóp · z rozbiegu:{' '}
+                {abilityScore(c, 'str') *
+                  Math.max(1, bonusTotal(c, 'jumpMultiplier')) *
+                  (s.combat.actors.find((a) => a.id === c.id)?.windStep ? 2 : 1)}{' '}
+                stóp
               </small>
               <p>
                 Skok zużywa ruch. Rozbieg wymaga wcześniejszych 10 stóp. Przeszkody i lądowanie
@@ -113,7 +123,11 @@ export function QuickUtilities({
               <div>
                 <b>{i.name}</b>
                 <small>
-                  {i.quantity} szt. · {i.consumable?.expression ?? 'Szczególny efekt: DM'} ·{' '}
+                  {i.quantity} szt. ·{' '}
+                  {i.consumable?.rounds
+                    ? i.consumable.rounds + ' rund'
+                    : (i.consumable?.expression ?? 'Szczególny efekt: DM')}{' '}
+                  ·{' '}
                   {i.consumable?.cost === 'bonus'
                     ? 'bonus akcja'
                     : i.consumable?.cost === 'free'
@@ -145,7 +159,10 @@ export function QuickUtilities({
               <PackageOpen size={18} />
               <div>
                 <b>{i.name}</b>
-                <small>{i.quantity} szt. · STR · 1d4 · 20/60 stóp · atak</small>
+                <small>
+                  {i.quantity} szt. · STR · {i.tags?.includes('handaxe') ? '1d6' : '1d4'} · 20/60
+                  stóp · atak
+                </small>
               </div>
               <button
                 className="button secondary"

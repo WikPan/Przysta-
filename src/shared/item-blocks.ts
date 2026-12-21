@@ -1,0 +1,128 @@
+import type { InventoryItem } from './character-extras.js';
+import type { Weapon } from './characters.js';
+import { damageKey } from './progression-schema.js';
+import { itemPowers, itemSpell, layHands } from './magic-items.js';
+import { schoolKey } from './spell-schools.js';
+
+export function bladeTags(w: Weapon) {
+  const id = w.baseType ?? w.id;
+  const group = (list: string) => list.split(' ').includes(id);
+  return [
+    ...new Set([
+      'weapon',
+      id,
+      w.ranged || id === 'dart' ? 'ranged' : 'melee',
+      w.heavy || group('greatclub shortbow light-crossbow') ? 'two-handed' : 'one-handed',
+      ...(w.heavy ? ['heavy'] : []),
+      ...(w.magical ? ['magical'] : []),
+      ...(w.ability === 'finesse' ? ['finesse'] : []),
+      ...(group('club dagger handaxe light-hammer sickle scimitar shortsword hand-crossbow')
+        ? ['light']
+        : []),
+      ...(group('battleaxe longsword quarterstaff spear trident warhammer') ? ['versatile'] : []),
+      ...(group('dagger handaxe javelin light-hammer spear trident dart') ? ['thrown'] : []),
+      ...(group('glaive halberd lance pike whip') ? ['reach'] : []),
+      ...(w.ammunition ? ['ammunition', w.ammunition] : []),
+      ...(id.includes('crossbow') ? ['loading'] : []),
+      damageKey(w.damage.type),
+      ...(w.extraDamage ? [damageKey(w.extraDamage.type)] : []),
+      ...(w.additionalDamage ?? []).map((d) => damageKey(d.type)),
+      ...(w.attackBonus > 0 ? ['enhancement-' + w.attackBonus] : []),
+    ]),
+  ];
+}
+export function blockTags(i: InventoryItem, w?: Weapon) {
+  const tags = new Set([i.category ?? 'gear', ...(w ? bladeTags(w) : []), ...(i.tags ?? [])]);
+  if (
+    i.features.length ||
+    i.impact ||
+    i.magicItemId ||
+    tags.has('magic') ||
+    i.grantedSpell ||
+    i.consumable ||
+    i.ammo?.magical
+  )
+    tags.add('magical');
+  if (i.tier) tags.add('tier-' + i.tier.replace(' ', '-'));
+  if (i.curse) {
+    tags.add('cursed');
+    tags.add('curse-' + i.curse.target);
+    tags.add('magical');
+  }
+  for (const k of ['transformation', 'calling'] as const) {
+    const power = i[k];
+    if (power) {
+      tags.add(k);
+      tags.add('form-' + power.form);
+      tags.add('recharge-' + power.recharge);
+      tags.add('magical');
+    }
+  }
+  if (i.impact) {
+    tags.add('on-hit');
+    tags.add('inflict-' + i.impact.condition);
+    if (i.impact.ability !== 'none') tags.add('save-' + i.impact.ability);
+  }
+  for (const f of i.features.filter((f) => f.enabled)) {
+    if (f.exceptRace) tags.add('except-' + f.exceptRace);
+    if (f.darkvision) tags.add('darkvision');
+    if (f.language) tags.add('language-' + f.language.toLowerCase().replaceAll(' ', '-'));
+    if (f.dawnAppearance) tags.add('appearance-dawn');
+    for (const d of f.saveAdvantageDamageTypes ?? []) tags.add('save-advantage-' + d);
+    if (f.criticalProtection) tags.add('critical-protection');
+    if (f.magicResistance) tags.add('magic-resistance');
+    for (const d of f.damageImmunities ?? []) tags.add('immune-' + d);
+    for (const d of f.damageVulnerabilities ?? []) tags.add('vulnerable-' + d);
+    for (const d of f.immuneConditions) tags.add('immune-' + d);
+  }
+  const enchant = i.bonuses.find((b) => b.enabled && b.id === 'armor-enchantment');
+  if (enchant) {
+    tags.add('enhancement-' + enchant.value);
+    tags.add('magical');
+  }
+  if (i.reflectPercent) tags.add('reflection');
+  if (i.requiresAttunement) tags.add('attunement');
+  if (i.armorProfile) tags.add('armor-' + i.armorProfile.category);
+  if (i.id === 'shield') tags.add('shield');
+  for (const b of i.bonuses)
+    if (b.enabled) {
+      tags.add('bonus-' + b.target);
+      for (const t of b.requiresTags ?? []) if (t.length <= 55) tags.add('when-' + t);
+    }
+  for (const f of i.features)
+    if (f.enabled) for (const d of f.damageResistances ?? []) tags.add('resist-' + d);
+  if (i.consumable) {
+    tags.add('consumable');
+    tags.add('single-use');
+    tags.add(i.consumable.kind);
+    if (i.consumable.kind === 'resistance')
+      tags.add('resist-' + (i.consumable.resistance ?? 'fire'));
+    tags.add('cost-' + i.consumable.cost);
+  }
+  if (i.ammo) {
+    tags.add(i.ammo.kind);
+    if (i.ammo.damageType) tags.add(i.ammo.damageType);
+    if (i.ammo.attackBonus) tags.add('enhancement-' + i.ammo.attackBonus);
+    tags.add('single-use');
+    if (i.ammo.extraDamage) tags.add(damageKey(i.ammo.extraDamage.type));
+  }
+  if (i.componentKey) tags.add(i.componentKey);
+  if (i.hitRules?.length) tags.add('on-hit');
+  if (i.extraPowers?.some((p) => !p.pool)) tags.add('shared-pool');
+  for (const p of itemPowers(i)) {
+    const s = itemSpell(p, p.grantedSpell);
+    if (!s) continue;
+    tags.add('active');
+    if (p.charges) tags.add('recharge-' + (p.forge?.onKill ? 'kill' : p.charges.recharge));
+    if (s.id === layHands) {
+      tags.add('healing');
+      tags.add(layHands);
+      continue;
+    }
+    tags.add('spell-' + s.id);
+    tags.add('school-' + schoolKey(s.school));
+    if (s.kind === 'healing') tags.add('healing');
+    if (s.dice.count && ['attack', 'save'].includes(s.kind)) tags.add(damageKey(s.dice.type));
+  }
+  return [...tags];
+}

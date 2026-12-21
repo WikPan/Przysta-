@@ -117,6 +117,13 @@ export function CharacterSystems({
           ) : resource.id === 'arcane-recovery' ? (
             <details>
               <summary>Odzyskaj sloty</summary>
+              <small>
+                {session.snapshot?.combat.active
+                  ? 'Zakończ walkę i odpocznij.'
+                  : 'Po krótkim odpoczynku'}{' '}
+                · {recovery.reduce((sum, n, i) => sum + n * (i + 1), 0)}/
+                {Math.ceil(classLevel(c, 'wizard') / 2)} kręgów
+              </small>
               {c.slots.slice(0, 5).map((slot, i) => (
                 <label key={i}>
                   Krąg {i + 1} ({slot.remaining}/{slot.max})
@@ -133,10 +140,24 @@ export function CharacterSystems({
                 </label>
               ))}
               <button
-                disabled={busy || !resource.remaining}
-                onClick={() =>
-                  void send({ kind: 'resource', resourceId: resource.id, recoverySlots: recovery })
+                disabled={
+                  busy ||
+                  !resource.remaining ||
+                  session.snapshot?.combat.active ||
+                  !recovery.some(Boolean) ||
+                  recovery.reduce((sum, n, i) => sum + n * (i + 1), 0) >
+                    Math.ceil(classLevel(c, 'wizard') / 2)
                 }
+                onClick={async () => {
+                  if (
+                    await send({
+                      kind: 'resource',
+                      resourceId: resource.id,
+                      recoverySlots: recovery,
+                    })
+                  )
+                    setRecovery(Array(9).fill(0));
+                }}
               >
                 Odzyskaj po short rest
               </button>

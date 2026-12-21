@@ -1,3 +1,8 @@
+import { abilityScore } from '../shared/character-extras.js';
+import { syncEquipment } from '../shared/equipment.js';
+import { advanceItemSummons } from './entity-lifecycle.js';
+import { itemPools } from '../shared/magic-items.js';
+import { applyItemRules } from './item-rules.js';
 import { addGenieWrath, applyCrusher } from './attack-riders.js';
 import { damageKey } from '../shared/progression-schema.js';
 import { maneuverRider } from './maneuvers.js';
@@ -7,9 +12,9 @@ import { revertShape, advanceShapeTime } from './wild-shape.js';
 import { advanceUndeadTime } from './undead.js';
 import { deathSave } from './survival.js';
 import { z } from 'zod';
-import { conditionIds, conditionNames, type Condition } from '../shared/combat.js';
+import { feetDistance, conditionIds, conditionNames, type Condition } from '../shared/combat.js';
 import { blankCharacter, modifier, abilityBonus } from '../shared/characters.js';
-import { bonusTotal, immunityReason } from '../shared/character-extras.js';
+import { bonusTotal, immunityReason, itemActive } from '../shared/character-extras.js';
 import type { Campaign, Identity } from '../shared/model.js';
 import { snapPosition } from '../shared/model.js';
 import {
@@ -93,6 +98,7 @@ function turnChecks(state: Campaign, id: string, timing: 'start' | 'end') {
   }
 }
 export function beginTurn(state: Campaign, id: string, d20 = () => randomInt(1, 21)) {
+  for (const a of state.combat.actors) delete a.usedItemRules;
   const actor = state.combat.actors.find((a) => a.id === id)!,
     c = state.characters.find((c) => c.id === id)!;
   Object.assign(actor, {
@@ -108,14 +114,18 @@ export function beginTurn(state: Campaign, id: string, d20 = () => randomInt(1, 
     incompatibleSpell: false,
     hasteAction: hasEffect(state.combat, id, 'haste'),
     extraMovement: 0,
+    flurryRemaining: 0,
+    windStep: false,
+    turnNaturalFlight: !!state.scene.tokens.find((t) => t.id === id)?.naturalFlight,
     turnStart: (() => {
       const t = state.scene.tokens.find((t) => t.id === id);
-      return t ? { x: t.x, y: t.y } : null;
+      return t ? { x: t.x, y: t.y, altitude: t.altitude } : null;
     })(),
   });
   state.combat.effects = state.combat.effects.filter(
     (e) => !(e.sourceId === id && e.tags.includes('crusher-critical')),
   );
+  delete c.turnUses.hadar;
   delete c.turnUses.genieWrath;
   const hadShield = c.modifiers.some((m) => m.id === 'reaction-shield');
   c.modifiers = c.modifiers.filter((m) => m.id !== 'reaction-shield');
@@ -141,6 +151,16 @@ export function beginTurn(state: Campaign, id: string, d20 = () => randomInt(1, 
         (e.sourceId ?? e.actorId) === id
       ),
   );
+  if (
+    c.hp.current &&
+    state.combat.effects.some(
+      (e) => e.actorId === id && e.condition === 'burning' && e.tags.includes('item-fire'),
+    )
+  ) {
+    const amount = damageAdjustment(c, randomInt(1, 5), 'fire', true).amount;
+    if (amount) receiveDamage(state, c, amount, d20);
+    combatLog(state, c.name + ' · podpalenie · ' + amount + ' ognia', [id]);
+  }
   turnChecks(state, id, 'start');
   for (const effect of state.combat.effects)
     if (effect.actorId === id && effect.condition === 'lethargy')
@@ -156,6 +176,7 @@ export function combatCommand(
   person: Identity,
   input: z.infer<typeof combatCommandSchema>,
   d20: () => number,
+  die: (sides: number) => number = (sides) => randomInt(1, sides + 1),
 ) {
   const combat = state.combat;
   if (
@@ -188,12 +209,12 @@ export function combatCommand(
       throw new RuleError('Wybierz żywą postać z 0 HP.');
     const a = state.scene.tokens.find((t) => t.id === healer.id),
       b = state.scene.tokens.find((t) => t.id === target.id);
-    if (!a || !b || Math.hypot(a.x - b.x, a.y - b.y) > state.scene.grid.size * 1.01)
+    if (!a || !b || feetDistance(a, b, state.scene.grid.size) > 5.01)
       throw new RuleError('Stabilizacja wymaga dotyku.');
     consumeAction(state, healer, 'action');
     const roll =
       d20() +
-      modifier(healer.abilities.wis) +
+      modifier(abilityScore(healer, 'wis')) +
       (healer.skillRanks.medicine ?? 0) * (2 + Math.floor((healer.level - 1) / 4));
     if (roll >= 10) {
       target.deathSaves = { successes: 0, failures: 0, stable: true, lastTurn: '' };
@@ -283,6 +304,7 @@ export function combatCommand(
     }
     sortCombatOrder(state);
     for (const c of state.characters) {
+      delete c.turnUses.hadar;
       delete c.turnUses.genieWrath;
       delete c.turnUses.crusherMove;
     }
@@ -377,6 +399,7 @@ export function combatCommand(
           e.tags.includes('lethargy-active-turn')
         ),
     );
+    const roundBefore = combat.round;
     const index = combat.actors.findIndex((a) => a.id === combat.currentId);
     let next = (index + 1) % combat.actors.length,
       skipped = 0;
@@ -410,6 +433,24 @@ export function combatCommand(
       advanceUndeadTime(state, 0.1);
       advanceShapeTime(state, 0.1);
     }
+    if (combat.round !== roundBefore) {
+      const order = [...combat.actors.slice(next), ...combat.actors.slice(0, next)];
+      advanceItemSummons(state, combat.round - roundBefore);
+      const surviving = order.find(
+        (a) =>
+          combat.actors.includes(a) &&
+          state.characters.some(
+            (c) => c.id === a.id && c.lifeState !== 'dead' && !c.familiar?.dismissed,
+          ),
+      );
+      if (!surviving) {
+        combat.active = false;
+        combat.currentId = null;
+        combat.actors = [];
+        return;
+      }
+      next = combat.actors.indexOf(surviving);
+    }
     beginTurn(state, combat.actors[next].id, d20);
   } else if (input.kind === 'undoMovement') {
     if (!combat.active || combat.currentId !== input.actorId)
@@ -418,7 +459,9 @@ export function combatCommand(
       actor = combat.actors.find((a) => a.id === c.id)!,
       token = state.scene.tokens.find((t) => t.id === c.id)!;
     if (!actor.turnStart) throw new RuleError('Ta tura nie ma zapisanego punktu startowego.');
-    Object.assign(token, actor.turnStart);
+    Object.assign(token, actor.turnStart, { altitude: actor.turnStart.altitude ?? 0 });
+    token.naturalFlight = actor.turnNaturalFlight ?? token.naturalFlight;
+    if (!token.naturalFlight && !c.flight.active) token.altitude = undefined;
     actor.walked = 0;
     token.revision++;
     actor.moved = 0;
@@ -577,6 +620,7 @@ export function combatCommand(
         !combat.concentrations.some((e) => e.id === action.concentrationId)
       )
         throw new RuleError('Koncentracja tego zaklęcia już się zakończyła.');
+      applyItemRules(state, action, c, die);
       addGenieWrath(state, entry!, c);
       let amount = action.damageTotal!,
         bludgeoningDealt = 0;
@@ -624,6 +668,33 @@ export function combatCommand(
             action.characterId,
             original.action.characterId,
           ]);
+        }
+      }
+      if (
+        action.sourceType === 'spell' &&
+        action.sourceId === 'remove-curse' &&
+        action.curseItemId
+      ) {
+        const gear = c.inventory.find(
+          (i) => i.id === action.curseItemId && i.curse && itemActive(i),
+        );
+        if (gear) {
+          if (c.wildShape?.itemSource === gear.id) revertShape(c);
+          const before = structuredClone(c);
+          gear.attuned = false;
+          gear.equipped = false;
+          gear.location = 'backpack';
+          gear.stowedAt = undefined;
+          syncEquipment(c, before);
+          c.revision++;
+          combatLog(
+            state,
+            c.name +
+              ' · Remove Curse · zerwano więź z ' +
+              gear.name +
+              '. Przedmiot w plecaku zachował klątwę.',
+            [c.id, action.characterId],
+          );
         }
       }
       if (action.effect === 'damage') {
@@ -676,6 +747,7 @@ export function combatCommand(
               );
           }
         } else if (check?.success) amount = action.saveHalf ? Math.floor(amount / 2) : 0;
+        const aliveBeforeDamage = c.hp.current > 0;
         receiveDamage(
           state,
           c,
@@ -684,14 +756,140 @@ export function combatCommand(
           '',
           action.critical,
         );
+        const attacker = state.characters.find((x) => x.id === action.characterId);
+        if (
+          aliveBeforeDamage &&
+          !c.wildShape &&
+          attacker &&
+          attacker !== c &&
+          action.resolution === 'attack' &&
+          action.outcome !== 'miss'
+        ) {
+          const dealt = Math.max(0, amount - (action.reductions?.[c.id] ?? 0));
+          for (const gear of c.inventory.filter(itemActive)) {
+            if (!gear.reflectPercent || attacker.lifeState === 'dead') continue;
+            const reflected = damageAdjustment(
+              attacker,
+              Math.floor((dealt * gear.reflectPercent) / 100),
+              'force',
+              true,
+            ).amount;
+            if (reflected > 0) {
+              receiveDamage(state, attacker, reflected, d20);
+              combatLog(
+                state,
+                c.name +
+                  ' · ' +
+                  gear.name +
+                  ' → ' +
+                  attacker.name +
+                  ' · odbicie ' +
+                  reflected +
+                  ' obrażeń mocy.',
+                [c.id, attacker.id],
+              );
+            }
+          }
+        }
+        if (
+          aliveBeforeDamage &&
+          c.lifeState === 'dead' &&
+          action.sourceType === 'weapon' &&
+          !c.summon &&
+          state.scene.tokens.some((t) => t.id === c.id && t.kind === 'creature')
+        ) {
+          const sourceWeapon = state.characters
+            .find((a) => a.id === action.characterId)
+            ?.inventory.find((i) => i.id === action.sourceId);
+          for (const weapon of sourceWeapon ? itemPools(sourceWeapon) : [])
+            if (
+              weapon?.forge?.onKill &&
+              weapon.charges &&
+              weapon.charges.remaining < weapon.charges.max
+            ) {
+              weapon.charges.remaining = Math.min(
+                weapon.charges.max,
+                weapon.charges.remaining + weapon.forge.restore,
+              );
+              combatLog(
+                state,
+                weapon.name +
+                  ' · pokonano ' +
+                  c.name +
+                  ' · ' +
+                  weapon.charges.remaining +
+                  '/' +
+                  weapon.charges.max +
+                  ' ładunków.',
+                [action.characterId, c.id],
+              );
+            }
+        }
         applyCrusher(
           state,
           entry!,
           c,
           bludgeoningDealt > 0 && amount - (action.reductions?.[c.id] ?? 0) > 0,
         );
+        if (c.hp.current && action.sourceType === 'weapon' && action.outcome !== 'miss')
+          for (const impact of action.impacts ?? []) {
+            const { condition, ability, dc, rounds } = impact,
+              label = action.label + ' · ' + conditionNames[condition];
+            if (immunityReason(c, condition, [])) {
+              combatLog(state, c.name + ' · odporność na stan · ' + conditionNames[condition], [
+                c.id,
+              ]);
+              continue;
+            }
+            if (ability === 'none') {
+              if (
+                addCondition(
+                  state,
+                  c.id,
+                  condition,
+                  label,
+                  action.characterId,
+                  null,
+                  rounds,
+                  null,
+                  dc,
+                  'end',
+                  condition === 'burning' ? ['item-fire'] : [],
+                )
+              )
+                combatLog(state, c.name + ' · ' + label, [c.id]);
+              continue;
+            }
+            const check = addCheck(state, {
+              actorId: c.id,
+              kind: 'save',
+              condition,
+              ability,
+              dc,
+              label,
+              entryId: null,
+              effectId: null,
+              concentrationId: null,
+              impact,
+              impactSource: action.characterId,
+            });
+            resolveCheck(
+              state,
+              { id: c.ownerId, role: 'dm', name: 'System', credential: '' },
+              check.id,
+              'normal',
+              'roll',
+              d20,
+            );
+          }
         maneuverRider(state, action, c, d20);
-        if (action.pushFeet && c.hp.current) {
+        const hadar = action.sourceId === 'eldritch-blast' && (action.pushFeet ?? 0) < 0;
+        const source = state.characters.find((x) => x.id === action.characterId);
+        if (
+          action.pushFeet &&
+          c.hp.current &&
+          (!hadar || (source && !source.turnUses.hadar && state.combat.currentId === source.id))
+        ) {
           const from = state.scene.tokens.find((t) => t.id === action.characterId),
             to = state.scene.tokens.find((t) => t.id === c.id);
           if (from && to) {
@@ -699,6 +897,14 @@ export function combatCommand(
               dy = to.y - from.y,
               length = Math.hypot(dx, dy);
             if (length) {
+              if (hadar && source) {
+                source.turnUses.hadar = 'used';
+                source.revision++;
+                action.pushFeet = -Math.min(
+                  10,
+                  Math.max(0, (length * 5) / state.scene.grid.size - 5),
+                );
+              }
               const p = snapPosition(
                 {
                   x: to.x + (((dx / length) * action.pushFeet) / 5) * state.scene.grid.size,
@@ -711,7 +917,7 @@ export function combatCommand(
               Object.assign(to, p, { revision: to.revision + 1 });
               combatLog(
                 state,
-                `${c.name}: ${action.pushFeet < 0 ? 'Thorn Whip · przyciągnięcie' : 'Repelling Blast · odepchnięcie'} do ${Math.abs(action.pushFeet)} stóp.`,
+                `${c.name}: ${action.pushFeet < 0 ? (hadar ? 'Grasp of Hadar · przyciągnięcie' : 'Thorn Whip · przyciągnięcie') : 'Repelling Blast · odepchnięcie'} do ${Math.abs(action.pushFeet)} stóp.`,
                 [c.id, action.characterId],
               );
             }

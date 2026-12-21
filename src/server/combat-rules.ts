@@ -1,3 +1,4 @@
+import { abilityScore } from '../shared/character-extras.js';
 import { offerOpportunity } from './opportunity.js';
 import { revertShape } from './wild-shape.js';
 import { randomUUID, randomInt } from 'node:crypto';
@@ -12,7 +13,7 @@ import {
   type Condition,
 } from '../shared/combat.js';
 import { saveBonus, type Character, type Spell } from '../shared/characters.js';
-import { advantageReason, immunityReason } from '../shared/character-extras.js';
+import { bonusTotal, advantageReason, immunityReason } from '../shared/character-extras.js';
 import { magicalSaveAdvantage } from '../shared/character-extras.js';
 import { damageKey } from '../shared/progression-schema.js';
 import { drawD20, rollReview, damageAdjustment } from './rules-runtime.js';
@@ -246,6 +247,25 @@ export function resolveCheck(
   state.combat.revision++;
 }
 export function applyCheckOutcome(state: Campaign, check: CombatCheck, c: Character) {
+  if (check.impact && !check.success && c.hp.current) {
+    const { condition, ability, repeat, dc, rounds } = check.impact;
+    if (
+      addCondition(
+        state,
+        c.id,
+        condition,
+        check.label,
+        check.impactSource,
+        null,
+        rounds,
+        repeat && ability !== 'none' ? ability : null,
+        dc,
+        'end',
+        condition === 'burning' ? ['item-fire'] : [],
+      )
+    )
+      combatLog(state, c.name + ' · ' + check.label, [c.id]);
+  }
   if (check.maneuverSourceId && !check.success) {
     const condition =
       check.label === 'Trip Attack'
@@ -344,7 +364,7 @@ export function receiveDamage(
       kind: 'concentration',
       ability: 'con',
       dc: Math.max(state.combat.settings.concentrationMinDC, Math.floor(damage / 2)),
-      label: `Koncentracja: ${c.concentration}`,
+      label: `Koncentracja: ${c.concentration} · po ${damage} obrażeniach`,
       entryId: null,
       effectId: null,
       concentrationId: concentration?.id ?? null,
@@ -392,7 +412,7 @@ export function receiveHealing(state: Campaign, c: Character, amount: number) {
 export function consumeAction(
   state: Campaign,
   c: Character,
-  cost: 'weapon' | 'action' | 'bonus' | 'reaction' | 'free',
+  cost: 'flurry' | 'weapon' | 'action' | 'bonus' | 'reaction' | 'free',
   spell?: Spell,
   attackCount?: number,
 ) {
@@ -437,7 +457,10 @@ export function consumeAction(
       );
   }
   if (spell && c.rage.active) throw new RuleError('W czasie Rage nie można rzucać zaklęć.');
-  if (cost === 'weapon') {
+  if (cost === 'flurry') {
+    if (!actor.flurryRemaining) throw new RuleError('Brak ciosów Flurry of Blows.');
+    actor.flurryRemaining--;
+  } else if (cost === 'weapon') {
     if (
       attackCount !== undefined &&
       attackCount < c.attacksPerAction &&
@@ -507,8 +530,8 @@ export function movementAllowed(state: Campaign, id: string) {
 export function spendMovement(
   state: Campaign,
   id: string,
-  from: { x: number; y: number },
-  to: { x: number; y: number },
+  from: { x: number; y: number; altitude?: number },
+  to: { x: number; y: number; altitude?: number },
 ) {
   const c = state.characters.find((c) => c.id === id),
     actor = state.combat.actors.find((a) => a.id === id);
@@ -516,14 +539,19 @@ export function spendMovement(
     const runup = !c.jumpMode.standing;
     if (runup && state.combat.active && (actor?.walked ?? 0) < 10)
       throw new RuleError('Skok z rozbiegu wymaga 10 stóp wcześniejszego ruchu.');
-    const maximum = c.abilities.str * (runup ? 1 : 0.5);
+    const maximum =
+      abilityScore(c, 'str') *
+      (runup ? 1 : 0.5) *
+      (actor?.windStep ? 2 : 1) *
+      Math.max(1, bonusTotal(c, 'jumpMultiplier'));
     if (feetDistance(from, to, state.scene.grid.size) > maximum + 0.01)
       throw new RuleError(`Skok w dal: maksymalnie ${maximum} stóp.`);
   }
   if (!state.combat.active) return;
   movementAllowed(state, id);
   if (!c || !actor) throw new RuleError('Brak jednostki.');
-  const airborne = c.flight.active || !!c.jumpMode;
+  const airborne =
+    c.flight.active || !!state.scene.tokens.find((t) => t.id === id)?.naturalFlight || !!c.jumpMode;
   const trace = movementTrace(state.scene, state.combat, from, to, airborne);
   if (actor.moved + trace.cost > movementBudget(c, state.combat) + 0.01)
     throw new RuleError('Za mało ruchu w tej turze (uwzględniono trudny teren).');
@@ -547,7 +575,13 @@ export function applyMovementZones(
   airborne?: boolean,
 ) {
   const c = state.characters.find((c) => c.id === id)!;
-  const trace = movementTrace(state.scene, state.combat, from, to, airborne ?? c.flight.active);
+  const trace = movementTrace(
+    state.scene,
+    state.combat,
+    from,
+    to,
+    airborne ?? (c.flight.active || !!state.scene.tokens.find((t) => t.id === id)?.naturalFlight),
+  );
   state.combat.zoneTravel ??= [];
   for (const zone of trace.zones) {
     let travel = state.combat.zoneTravel.find((t) => t.actorId === id && t.zoneId === zone.id);
@@ -601,7 +635,7 @@ export function spellTargets(
       throw new RuleError('To zaklęcie działa na rzucającego.');
   }
   if (t.kind === 'area') {
-    const center = t.origin === 'caster' ? origin : point;
+    const center = t.origin === 'caster' ? origin : point && { x: point.x, y: point.y };
     if (
       !center ||
       center.x < 0 ||
@@ -616,6 +650,7 @@ export function spellTargets(
     )
       throw new RuleError('Środek obszaru jest poza zasięgiem.');
     area = {
+      altitude: t.origin === 'caster' ? origin.altitude : 0,
       x: center.x,
       y: center.y,
       angle,

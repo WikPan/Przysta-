@@ -21,7 +21,7 @@ export const compendiumEntrySchema = z.object({
   name: z.string().min(1).max(100),
   kind: z.enum(['spell', 'item', 'creature', 'map']),
   shared: z.boolean().default(false),
-  tags: z.array(z.string().max(60)).max(30).default([]),
+  tags: z.array(z.string().max(60)).max(80).default([]),
   data: z.record(z.string(), z.unknown()),
 });
 export const familiarSchema = z.object({

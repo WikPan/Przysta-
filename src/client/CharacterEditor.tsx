@@ -116,6 +116,18 @@ export function CharacterEditor({
             onChange={(e) => field('ancestry', e.target.value)}
           />
         </label>
+        <label className="sheet-field">
+          Zarost
+          <select
+            value={draft.beard ?? 'none'}
+            onChange={(e) => field('beard', e.target.value as Character['beard'])}
+          >
+            <option value="none">Bez brody · może zapuścić</option>
+            <option value="unable">Nie może zapuścić brody</option>
+            <option value="full">Pełna broda</option>
+            <option value="thick">Gęsta broda</option>
+          </select>
+        </label>
         <NumberField
           label="Poziom postaci"
           min={1}

@@ -63,7 +63,9 @@ test('minimal dice show real faces, queue rolls and respect reduced motion and l
     );
     expect(new Set(colors).size).toBe(13);
     await page.getByText('Zakres katalogu D&D 2014', { exact: true }).click();
-    await expect(page.locator('.rule-catalogue')).toContainText('ręczne: 29');
+    await expect(page.locator('.rule-catalogue')).toContainText(
+      'automatyczne: 4, częściowe: 21, ręczne: 18',
+    );
     await page.getByLabel('Subtelne animacje interfejsu', { exact: true }).uncheck();
     await expect(page.locator('html')).toHaveAttribute('data-motion', 'off');
     await page.getByLabel('Animacje rzutów', { exact: true }).uncheck();

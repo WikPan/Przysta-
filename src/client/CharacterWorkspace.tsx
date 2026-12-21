@@ -1,3 +1,6 @@
+import { abilityScore } from '../shared/character-extras.js';
+import { weaponAbility } from '../shared/characters';
+import { situationalChecks } from '../shared/character-extras';
 import { polearmBonusEligible } from '../shared/polearm';
 import { ExperienceProgress } from './ExperiencePanel';
 import { storedItemSpell } from '../shared/magic-items';
@@ -42,6 +45,8 @@ import {
   spellDC,
   saveBonus,
   skillBonus,
+  skillRank,
+  trainedSave,
   abilityBonus,
   spellDice,
   spellLibrary,
@@ -271,15 +276,7 @@ export function CharacterWorkspace({
               ...w.damage,
               bonus:
                 w.damage.bonus +
-                modifier(
-                  c!.abilities[
-                    w.ability === 'finesse'
-                      ? c!.abilities.dex >= c!.abilities.str
-                        ? 'dex'
-                        : 'str'
-                      : w.ability
-                  ],
-                ) +
+                modifier(abilityScore(c!, weaponAbility(c!, w))) +
                 bonusTotal(c!, 'damage'),
             })}
           </b>
@@ -287,6 +284,9 @@ export function CharacterWorkspace({
       </div>
       <div className="damage-type weapon-damage-types">
         <DamageBadge type={w.damage.type} />
+        {w.additionalDamage?.map((d, n) => (
+          <DamageBadge key={n} type={d.type} amount={formula(d)} />
+        ))}
         {w.extraDamage && <DamageBadge type={w.extraDamage.type} amount={formula(w.extraDamage)} />}
       </div>
       <button
@@ -1099,7 +1099,7 @@ export function CharacterWorkspace({
                         </span>
                         <strong>
                           {signed(
-                            modifier(c.abilities.dex) +
+                            abilityBonus(c, 'dex') +
                               c.initiativeBonus +
                               bonusTotal(c, 'initiative'),
                           )}
@@ -1128,7 +1128,11 @@ export function CharacterWorkspace({
                       >
                         <span>{abilityNames[key]}</span>
                         <strong>{signed(abilityBonus(c, key))}</strong>
-                        <small>{c.abilities[key]}</small>
+                        <small title={'Bazowa wartość: ' + c.abilities[key]}>
+                          {abilityScore(c, key) === c.abilities[key]
+                            ? c.abilities[key]
+                            : c.abilities[key] + ' → ' + abilityScore(c, key)}
+                        </small>
                         <Dice5 size={13} />
                       </button>
                     ))}
@@ -1139,6 +1143,36 @@ export function CharacterWorkspace({
                         <h2>Umiejętności</h2>
                         <span>KLIKNIJ, ABY RZUCIĆ</span>
                       </div>
+                      {situationalChecks(c).map((b, i) => {
+                        const key = b.target.split(':')[1] as keyof typeof skills;
+                        if (!Object.hasOwn(skills, key)) return null;
+                        return (
+                          <button
+                            key={i}
+                            className="gear-check"
+                            disabled={disabled}
+                            onClick={() =>
+                              void send('character:action', {
+                                characterId: c.id,
+                                kind: 'skill',
+                                key,
+                                mode,
+                                checkBonusId: b.id,
+                                checkItemId: 'sourceId' in b ? b.sourceId : undefined,
+                              })
+                            }
+                          >
+                            <Dice5 size={15} />
+                            <span>
+                              {skills[key][0]} ·{' '}
+                              {b.target.startsWith('skillEdge:') ? 'Przewaga' : signed(b.value)}
+                              <small>
+                                {b.source} · {b.note || b.label}
+                              </small>
+                            </span>
+                          </button>
+                        );
+                      })}
                       <div className="skill-groups">
                         {skillGroups.map((group) => (
                           <div className="skill-group" key={group.name}>
@@ -1153,7 +1187,7 @@ export function CharacterWorkspace({
                                     onClick={() => action('skill', key)}
                                     aria-label={`Rzuć ${label}`}
                                   >
-                                    <span className={`skill-dot rank-${c.skillRanks[key] ?? 0}`} />
+                                    <span className={`skill-dot rank-${skillRank(c, key)}`} />
                                     <span>
                                       {label}
                                       <small>{attr.toUpperCase()}</small>
@@ -1183,9 +1217,7 @@ export function CharacterWorkspace({
                               aria-label={`Save ${abilityNames[key]}`}
                               onClick={() => action('save', key)}
                             >
-                              <span
-                                className={`skill-dot rank-${c.saveProficiencies.includes(key) ? 1 : 0}`}
-                              />
+                              <span className={`skill-dot rank-${trainedSave(c, key) ? 1 : 0}`} />
                               <span>{abilityNames[key]}</span>
                               <strong>{signed(saveBonus(c, key))}</strong>
                               <Dice5 size={13} />
@@ -1237,6 +1269,8 @@ export function CharacterWorkspace({
                       location={inventoryView}
                       save={save}
                       busy={disabled}
+                      relicSession={session}
+                      relicNotify={notify}
                       onStore={(itemId, spellId, slotLevel, slotSource, casterId) =>
                         session.request('magic-item:store', {
                           requestId: createId(),

@@ -1,9 +1,14 @@
+import { abilityScore } from './character-extras.js';
+import { spellTags } from './spell-tags.js';
 import { z } from 'zod';
 import { conditionIds, defaultTargeting, targetingSchema } from './combat.js';
 import { characterRulesSchema, classIds } from './progression-schema.js';
 import { familiarSchema } from './encounter-schema.js';
 import {
   bonusTotal,
+  hasShield,
+  weaponProficient,
+  weaponTags,
   featureLibrary,
   featureSchema,
   inventoryItemSchema,
@@ -43,30 +48,8 @@ export const skills = {
 } as const;
 export type Skill = keyof typeof skills;
 const bounded = z.number().int().min(-30).max(30);
-export const diceSpecSchema = z.object({
-  count: z.number().int().min(0).max(40),
-  sides: z.enum(['4', '6', '8', '10', '12', '20']),
-  bonus: bounded,
-  type: z.string().max(40),
-  minimum: z.number().int().min(0).max(1).optional(),
-});
-export const weaponSchema = z.object({
-  baseType: z.string().max(80).optional(),
-  id: z.string().min(1).max(80),
-  name: z.string().trim().min(1).max(60),
-  ability: z.enum(['str', 'dex', 'finesse']),
-  proficient: z.boolean(),
-  equipped: z.boolean(),
-  attackBonus: bounded,
-  damage: diceSpecSchema,
-  extraDamage: diceSpecSchema.optional(),
-  range: z.string().max(60),
-  magical: z.boolean().optional(),
-  pactWeapon: z.boolean().optional(),
-  heavy: z.boolean().optional(),
-  ranged: z.boolean().optional(),
-  ammunition: z.enum(['arrows', 'bolts', 'bullets']).optional(),
-});
+import { diceSpecSchema, weaponSchema } from './creature-template.js';
+export { diceSpecSchema, weaponSchema };
 export const spellSchema = z.object({
   id: z.string().min(1).max(80),
   name: z.string().trim().min(1).max(60),
@@ -130,6 +113,7 @@ export const characterSchema = z
     background: z.string().max(80).optional(),
     wildShape: z
       .object({
+        itemSource: z.string().optional(),
         formId: z.string(),
         name: z.string(),
         hp: z.number().min(0),
@@ -195,6 +179,8 @@ export const characterSchema = z
     className: z.string().max(60),
     subclass: z.string().max(60),
     ancestry: z.string().max(60),
+    beard: z.enum(['unable', 'none', 'full', 'thick']).optional(),
+    appearanceChanges: z.array(z.string().max(50)).max(40).optional(),
     level: z.number().int().min(1).max(20),
     abilities: z.object({
       str: z.number().int().min(1).max(30),
@@ -294,33 +280,41 @@ export const modifier = (score: number) => Math.floor((score - 10) / 2);
 export const proficiency = (character: Character) => 2 + Math.floor((character.level - 1) / 4);
 export const signed = (value: number) => (value >= 0 ? `+${value}` : String(value));
 export function armorClass(c: Character) {
-  const dex = c.armor.addDex ? Math.min(modifier(c.abilities.dex), c.armor.dexCap ?? Infinity) : 0;
+  const dex = c.armor.addDex
+    ? Math.min(modifier(abilityScore(c, 'dex')), c.armor.dexCap ?? Infinity)
+    : 0;
   let base = c.armor.base + dex;
   const unarmored = !c.armor.category || c.armor.category === 'none';
   if (unarmored) {
     if (c.modifiers.some((m) => m.id === 'effect:mage-armor'))
-      base = Math.max(base, 13 + modifier(c.abilities.dex));
+      base = Math.max(base, 13 + modifier(abilityScore(c, 'dex')));
     const first = c.progression?.classes.find((cl) => ['barbarian', 'monk'].includes(cl.classId));
     if (first?.classId === 'barbarian')
-      base = Math.max(base, 10 + modifier(c.abilities.dex) + modifier(c.abilities.con));
-    if (
-      first?.classId === 'monk' &&
-      !c.armor.shield &&
-      !c.inventory.some((i) => i.equipped && i.id.includes('shield'))
-    )
-      base = Math.max(base, 10 + modifier(c.abilities.dex) + modifier(c.abilities.wis));
+      base = Math.max(
+        base,
+        10 + modifier(abilityScore(c, 'dex')) + modifier(abilityScore(c, 'con')),
+      );
+    if (first?.classId === 'monk' && !hasShield(c))
+      base = Math.max(
+        base,
+        10 + modifier(abilityScore(c, 'dex')) + modifier(abilityScore(c, 'wis')),
+      );
   }
   return base + c.armor.shield + c.armor.bonus + bonusTotal(c, 'ac');
 }
 export function weaponAbility(c: Character, w: Weapon): Ability {
-  return w.ability === 'finesse' ? (c.abilities.dex >= c.abilities.str ? 'dex' : 'str') : w.ability;
+  return w.ability === 'finesse'
+    ? abilityScore(c, 'dex') >= abilityScore(c, 'str')
+      ? 'dex'
+      : 'str'
+    : w.ability;
 }
 export function attackBonus(c: Character, w: Weapon) {
   return (
-    modifier(c.abilities[weaponAbility(c, w)]) +
-    (w.proficient ? proficiency(c) : 0) +
+    modifier(abilityScore(c, weaponAbility(c, w))) +
+    (weaponProficient(c, w) ? proficiency(c) : 0) +
     w.attackBonus +
-    bonusTotal(c, 'attack')
+    bonusTotal(c, 'attack', weaponTags(w))
   );
 }
 export function spellCastingAbility(c: Character, spell?: Spell): Ability {
@@ -341,21 +335,25 @@ export function spellCastingAbility(c: Character, spell?: Spell): Ability {
 }
 export function spellAttack(c: Character, spell?: Spell) {
   return (
-    modifier(c.abilities[spellCastingAbility(c, spell)]) +
+    modifier(abilityScore(c, spellCastingAbility(c, spell))) +
     proficiency(c) +
     c.spellBonus +
-    bonusTotal(c, 'spellAttack')
+    bonusTotal(c, 'spellAttack', spell ? spellTags(spell) : [])
   );
 }
 export const spellDC = (c: Character, spell?: Spell) =>
   8 +
-  modifier(c.abilities[spellCastingAbility(c, spell)]) +
+  modifier(abilityScore(c, spellCastingAbility(c, spell))) +
   proficiency(c) +
   c.spellBonus +
-  bonusTotal(c, 'spellDC');
+  bonusTotal(c, 'spellDC', spell ? spellTags(spell) : []);
+export const trainedSave = (c: Character, key: Ability) =>
+  c.saveProficiencies.includes(key) || bonusTotal(c, 'saveTraining:' + key) > 0;
+export const skillRank = (c: Character, key: string) =>
+  Math.max(c.skillRanks[key] ?? 0, bonusTotal(c, 'skillTraining:' + key) > 0 ? 1 : 0);
 export const saveBonus = (c: Character, key: Ability) =>
-  modifier(c.abilities[key]) +
-  (c.saveProficiencies.includes(key) ? proficiency(c) : 0) +
+  modifier(abilityScore(c, key)) +
+  (trainedSave(c, key) ? proficiency(c) : 0) +
   bonusTotal(c, 'saves') +
   bonusTotal(c, `save:${key}`);
 const jackBonus = (c: Character) =>
@@ -363,11 +361,16 @@ const jackBonus = (c: Character) =>
     ? Math.floor(proficiency(c) / 2)
     : 0;
 export const abilityBonus = (c: Character, key: Ability) =>
-  modifier(c.abilities[key]) + bonusTotal(c, `ability:${key}`) + jackBonus(c);
+  modifier(abilityScore(c, key)) +
+  bonusTotal(c, `ability:${key}`) +
+  bonusTotal(c, 'checks') +
+  jackBonus(c);
 export const skillBonus = (c: Character, key: Skill) =>
-  modifier(c.abilities[skills[key][1]]) +
-  ((c.skillRanks[key] ?? 0) ? proficiency(c) * (c.skillRanks[key] ?? 0) : jackBonus(c)) +
-  bonusTotal(c, `skill:${key}`);
+  modifier(abilityScore(c, skills[key][1])) +
+  (skillRank(c, key) ? proficiency(c) * skillRank(c, key) : jackBonus(c)) +
+  bonusTotal(c, `skill:${key}`) +
+  bonusTotal(c, 'checks') +
+  bonusTotal(c, `ability:${skills[key][1]}`);
 export function formula(dice: DiceSpec) {
   return `${dice.count}d${dice.sides}${dice.bonus ? ` ${signed(dice.bonus)}` : ''}`;
 }
@@ -389,7 +392,7 @@ export function spellDice(c: Character, spell: Spell, slotLevel: number): DiceSp
       (spell.level > 0 ? Math.max(0, slotLevel - spell.level) * spell.upcastDice : 0),
     bonus:
       spell.dice.bonus +
-      (spell.addAbility ? modifier(c.abilities[spellCastingAbility(c, spell)]) : 0),
+      (spell.addAbility ? modifier(abilityScore(c, spellCastingAbility(c, spell))) : 0),
   };
 }
 
@@ -503,6 +506,17 @@ export const spellLibrary: Spell[] = [
       'Wynik to pula HP, nie obrażenia. DM wybiera objęte istoty według aktualnego HP i odporności.',
     dice: { count: 5, sides: '8', bonus: 0, type: 'Pula HP' },
     upcastDice: 2,
+  }),
+  spell({
+    id: 'remove-curse',
+    name: 'Remove Curse',
+    level: 3,
+    kind: 'utility',
+    school: 'Abjuration',
+    range: 'Dotyk',
+    targeting: { ...defaultTargeting(), rangeFeet: 5 },
+    description:
+      'Zrywa więź z przeklętym przedmiotem. Przedmiot trafia do plecaka i zachowuje klątwę. Wyposażenie i ponowne dostrojenie przywróci jej działanie.',
   }),
   spell({
     id: 'mage-armor',

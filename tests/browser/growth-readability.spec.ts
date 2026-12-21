@@ -6,12 +6,13 @@ import type { Snapshot } from '../../src/shared/model';
 
 test('advancement requires ASI without spell guidance, keeps subclass and offers direct recovery', async ({
   page,
+  baseURL,
 }) => {
   test.setTimeout(120000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const local = await (await page.request.get('/api/local-session')).json();
-  const socket = io('http://127.0.0.1:3211', {
+  const socket = io(baseURL!, {
     auth: { credential: local.credential },
     transports: ['websocket'],
   });

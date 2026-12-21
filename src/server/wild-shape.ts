@@ -51,6 +51,15 @@ export function wildShape(state: Campaign, c: Character, formId: string) {
   consumeAction(state, c, moon ? 'bonus' : 'action');
   resource.remaining--;
 
+  enterForm(state, c, form, Math.max(1, Math.floor(level / 2)) * 60);
+}
+export function enterForm(
+  state: Campaign,
+  c: Character,
+  form: (typeof beastForms)[number],
+  minutes: number,
+  itemSource?: string,
+) {
   const original = c.wildShape?.original ?? {
     abilities: structuredClone(c.abilities),
     armor: structuredClone(c.armor),
@@ -66,7 +75,8 @@ export function wildShape(state: Campaign, c: Character, formId: string) {
     name: form.name,
     hp: form.hp,
     maxHP: form.hp,
-    remainingMinutes: Math.max(1, Math.floor(level / 2)) * 60,
+    remainingMinutes: minutes,
+    itemSource,
     original,
   };
 
@@ -83,7 +93,9 @@ export function wildShape(state: Campaign, c: Character, formId: string) {
   c.speed = form.fly || form.speed;
   c.flight = { active: !!form.fly, expiresRound: null };
   c.size = form.size;
-  c.attacksPerAction = Math.max(form.attacks, original.attacksPerAction);
+  c.attacksPerAction = itemSource
+    ? form.attacks
+    : Math.max(form.attacks, original.attacksPerAction);
 
   c.weapons = [
     {
@@ -112,13 +124,20 @@ export function wildShape(state: Campaign, c: Character, formId: string) {
     });
 
   c.revision++;
-  combatLog(state, `${c.name}: Wild Shape → ${form.name}. ${form.notes}`, [c.id]);
+  combatLog(
+    state,
+    `${c.name}: ${itemSource ? 'Przemiana z przedmiotu' : 'Wild Shape'} → ${form.name}. ${form.notes}`,
+    [c.id],
+  );
 }
 
 export function advanceShapeTime(state: Campaign, minutes: number) {
   for (const c of state.characters)
     if (c.wildShape) {
-      c.wildShape.remainingMinutes = Math.max(0, c.wildShape.remainingMinutes - minutes);
+      c.wildShape.remainingMinutes = Math.max(
+        0,
+        Math.round((c.wildShape.remainingMinutes - minutes) * 10) / 10,
+      );
       if (!c.wildShape.remainingMinutes) revertShape(c);
       else c.revision++;
     }

@@ -121,6 +121,18 @@ export function WeaponEditor({
           />
         </label>
         <label className="sheet-field">
+          <span>Tagi broni</span>
+          <ListInput
+            label="Tagi broni"
+            value={draft.tags ?? []}
+            change={(tags) => setDraft({ ...draft, tags })}
+            placeholder="two-weapon, dagger"
+          />
+          <small>
+            two-weapon lub light · lekka broń wręcz. one-handed · jednoręczna z Dual Wielder.
+          </small>
+        </label>
+        <label className="sheet-field">
           <span>Atrybut ataku</span>
           <select
             value={draft.ability}

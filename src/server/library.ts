@@ -1,30 +1,14 @@
+import { abilityScore } from '../shared/character-extras.js';
 import { randomUUID, randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { compendiumEntrySchema, fogSchema, fogCell } from '../shared/encounter-schema.js';
 import { blankCharacter, spellSchema, weaponSchema } from '../shared/characters.js';
 import { inventoryItemSchema } from '../shared/character-extras.js';
-import { snapPosition, type Campaign, type Identity } from '../shared/model.js';
+import { gridSchema, snapPosition, type Campaign, type Identity } from '../shared/model.js';
 import { ownCharacter } from './character-actions.js';
 import { RuleError } from './errors.js';
-import { damageTypes } from '../shared/progression-schema.js';
-export const creatureTemplateSchema = z.object({
-  name: z.string().trim().min(1).max(60),
-  hp: z.number().int().min(1).max(9999),
-  ac: z.number().int().min(0).max(30),
-  speed: z.number().int().min(0).max(300),
-  abilities: z.object({
-    str: z.number().int().min(1).max(30),
-    dex: z.number().int().min(1).max(30),
-    con: z.number().int().min(1).max(30),
-    int: z.number().int().min(1).max(30),
-    wis: z.number().int().min(1).max(30),
-    cha: z.number().int().min(1).max(30),
-  }),
-  weapons: z.array(weaponSchema).max(20),
-  description: z.string().max(3000),
-  resistances: z.array(z.enum(damageTypes)).max(13).default([]),
-  nonmagicalResistances: z.array(z.enum(damageTypes)).max(13).default([]),
-});
+import { creatureTemplateSchema } from '../shared/creature-template.js';
+export { creatureTemplateSchema };
 export const libraryCommandSchema = z.object({
   requestId: z.string().uuid(),
   kind: z.enum(['save', 'apply', 'spawn']),
@@ -123,7 +107,7 @@ export function libraryCommand(
     if (state.combat.active) {
       state.combat.actors.push({
         id: c.id,
-        initiative: Math.floor((c.abilities.dex - 10) / 2) + randomInt(1, 21),
+        initiative: Math.floor((abilityScore(c, 'dex') - 10) / 2) + randomInt(1, 21),
         action: true,
         bonus: true,
         reaction: true,
@@ -144,12 +128,14 @@ export function libraryCommand(
     const map = z
       .object({
         mapUrl: z.string().regex(/^\/assets\/maps\/[a-f0-9]+\.png$/),
+        grid: gridSchema.optional(),
         width: z.number().int().min(256).max(8192),
         height: z.number().int().min(256).max(8192),
       })
       .parse(entry.data);
     if (state.combat.active) throw new RuleError('Zakończ walkę przed zmianą mapy.');
     Object.assign(state.scene, map, {
+      grid: map.grid ?? state.scene.grid,
       name: entry.name,
       drawings: [],
       fog: { enabled: false, revealed: [] },

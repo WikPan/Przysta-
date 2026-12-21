@@ -126,6 +126,8 @@ export const characterRulesSchema = {
     .default([]),
   summon: z
     .object({
+      itemSource: z.string().optional(),
+      remainingRounds: z.number().int().min(0).optional(),
       controllerId: z.string(),
       parentId: z.string(),
       initiativeMode: z.enum(['own', 'after-owner']).default('after-owner'),

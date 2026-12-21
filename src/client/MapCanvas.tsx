@@ -1,3 +1,4 @@
+import { darkvisionFeet } from '../shared/character-extras';
 import { measurementPixels, type MeasureTool } from '../shared/map-measurement';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
@@ -6,10 +7,25 @@ import type { Session } from './useSession';
 import { createId } from './id';
 import type { TargetPreview } from './CastComposer';
 import type { Area } from '../shared/combat';
+import { feetDistance } from '../shared/combat';
 import { movementTrace } from '../shared/movement';
 import { movementBudget } from '../shared/effects';
 import { snapPosition as snapped } from '../shared/model';
 
+function tokenLabel(t: Token) {
+  return [
+    t.summoned ? '◆ ' + t.name.split(' · ')[0] : t.name,
+    t.flying ? '↑ ' + (t.altitude ?? 0) + '′' : '',
+    t.concentrating ? '◎' : '',
+    t.declaredSize
+      ? ['Tiny', 'Small', 'Medium', 'Large', 'Huge', 'Gargantuan'][
+          [0.5, 0.75, 1, 2, 3, 4].indexOf(t.visualScale ?? 1)
+        ]
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
 export type MapHandle = {
   fit: () => void;
   zoomBy: (factor: number) => void;
@@ -22,6 +38,7 @@ type Props = {
   tool: MeasureTool;
   measureSizeFeet?: number;
   onSelect: (id: string | null) => void;
+  onInspect: (id: string) => void;
   onError: (message: string) => void;
   onMetrics: (metrics: { zoom: number; fps: number }) => void;
   targeting?: TargetPreview | null;
@@ -54,6 +71,44 @@ type Drag = {
 export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const current = useRef(props);
+  type Plan = { id: string; revision: number; x: number; y: number };
+  const [plans, setPlans] = useState<Plan[]>([]),
+    [count, setCount] = useState(0),
+    [executing, setExecuting] = useState(false);
+  const resetGroup = useRef(() => {});
+  const snapshot = props.session.snapshot;
+  const turn = plans.find((p) => p.id === snapshot?.combat.currentId);
+  const execute = async (p: Plan) => {
+    const dragId = createId(),
+      tokenId = p.id;
+    setExecuting(true);
+    try {
+      const start = await props.session.request<{ revision: number }>('token:begin', {
+        tokenId,
+        dragId,
+      });
+      if (start.revision !== p.revision) throw Error('Pozycja zmieniona. Zaplanuj ruch ponownie.');
+      await props.session.request('token:commit', {
+        tokenId,
+        dragId,
+        seq: 1,
+        requestId: createId(),
+        revision: p.revision,
+        x: p.x,
+        y: p.y,
+      });
+      setPlans((old) => old.filter((i) => i.id !== p.id));
+    } catch (e) {
+      props.onError((e as Error).message);
+      void props.session.request('token:cancel', { tokenId, dragId }).catch(() => {});
+    } finally {
+      setExecuting(false);
+    }
+  };
+  useEffect(() => {
+    setPlans([]);
+    resetGroup.current();
+  }, [snapshot?.scene.mapUrl, snapshot?.combat.active, snapshot?.scene.grid.size]);
   current.current = props;
   const actions = useRef<MapHandle>({ fit() {}, zoomBy() {}, centerToken() {} });
   const [failure, setFailure] = useState('');
@@ -78,6 +133,37 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
     let measureHeld = false;
     let measuring: { x: number; y: number; endX: number; endY: number } | null = null;
     let spaceDown = false;
+    const marquee = new Graphics();
+    let selection: Token[] = [],
+      box: { x: number; y: number; endX: number; endY: number; moving: boolean } | null = null;
+    const reset = () => {
+      box = null;
+      selection = [];
+      marquee.clear();
+      setCount(0);
+    };
+    resetGroup.current = reset;
+    const paintSelection = () => {
+      const size = current.current.session.snapshot!.scene.grid.size;
+      marquee.clear();
+      if (box && !box.moving)
+        marquee
+          .rect(
+            Math.min(box.x, box.endX),
+            Math.min(box.y, box.endY),
+            Math.abs(box.endX - box.x),
+            Math.abs(box.endY - box.y),
+          )
+          .fill({ color: '#86c8ff', alpha: 0.17 })
+          .stroke({ color: '#91d9ff', width: 2 / camera.scale });
+      const dx = box?.moving ? Math.round((box.endX - box.x) / size) * size : 0,
+        dy = box?.moving ? Math.round((box.endY - box.y) / size) * size : 0;
+      for (const t of selection)
+        marquee
+          .circle(t.x + dx, t.y + dy, size * (t.footprint ?? 1) * 0.49)
+          .fill({ color: '#90eeed', alpha: 0.16 })
+          .stroke({ color: '#90eeed', width: 2 / camera.scale });
+    };
     let lastSnapshot: Snapshot | null = null;
     let lastMap = '',
       lastGrid = '',
@@ -193,6 +279,7 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
       };
     };
     const cancel = () => {
+      reset();
       const previous = drag;
       drag = null;
       pan = null;
@@ -306,6 +393,47 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
         event.preventDefault();
         return;
       }
+      const under = [...snapshot.scene.tokens]
+        .reverse()
+        .find(
+          (t) =>
+            Math.hypot(point.x - t.x, point.y - t.y) <
+            snapshot.scene.grid.size * 0.48 * (t.footprint ?? 1),
+        );
+      if (
+        event.button === 2 &&
+        !spaceDown &&
+        under &&
+        canControl(snapshot.me, under) &&
+        snapshot.characters.some((c) => c.id === under.id)
+      ) {
+        event.preventDefault();
+        reset();
+        current.current.onInspect(under.id);
+        return;
+      }
+      if (
+        event.button === 0 &&
+        !spaceDown &&
+        current.current.tool === 'move' &&
+        snapshot.me.role === 'dm'
+      ) {
+        if (under && event.ctrlKey) {
+          selection = selection.some((t) => t.id === under.id)
+            ? selection.filter((t) => t.id !== under.id)
+            : [...selection, under];
+          setCount(selection.length);
+          paintSelection();
+          return;
+        }
+        if (!under || selection.some((t) => t.id === under.id)) {
+          if (!under) reset();
+          box = { ...point, endX: point.x, endY: point.y, moving: !!under };
+          app.canvas.setPointerCapture(event.pointerId);
+          return;
+        }
+        reset();
+      }
       if (event.button === 1 || event.button === 2 || spaceDown) {
         pan = { x: event.clientX, y: event.clientY, cameraX: camera.x, cameraY: camera.y };
       } else if (current.current.tool !== 'move') {
@@ -374,6 +502,12 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
         return;
       }
       const point = worldPoint(event);
+      if (box) {
+        box.endX = point.x;
+        box.endY = point.y;
+        paintSelection();
+        return;
+      }
       if (stroke) {
         const scene = current.current.session.snapshot!.scene,
           p = {
@@ -437,6 +571,51 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
       }
     };
     const up = () => {
+      if (box) {
+        const { x, y, endX, endY, moving } = box;
+        box = null;
+        const s = current.current.session.snapshot!;
+        if (!moving) {
+          selection = s.scene.tokens.filter(
+            (t) =>
+              t.x >= Math.min(x, endX) &&
+              t.x <= Math.max(x, endX) &&
+              t.y >= Math.min(y, endY) &&
+              t.y <= Math.max(y, endY) &&
+              t.vitals?.state !== 'dead' &&
+              (!s.combat.active || s.combat.actors.some((a) => a.id === t.id)),
+          );
+          setCount(selection.length);
+          paintSelection();
+          if (!selection.length) current.current.onSelect(null);
+          return;
+        }
+        const size = s.scene.grid.size,
+          dx = Math.round((endX - x) / size),
+          dy = Math.round((endY - y) / size);
+        if (dx || dy) {
+          if (s.combat.active)
+            setPlans(
+              selection.map((t) => ({
+                id: t.id,
+                revision: t.revision,
+                x: t.x + dx * size,
+                y: t.y + dy * size,
+              })),
+            );
+          else
+            void current.current.session
+              .request('token:formation', {
+                requestId: createId(),
+                dx,
+                dy,
+                members: selection.map((t) => ({ id: t.id, revision: t.revision })),
+              })
+              .catch((e) => current.current.onError(e.message));
+          reset();
+        } else paintSelection();
+        return;
+      }
       if (stroke) {
         const points = stroke;
         stroke = null;
@@ -486,6 +665,7 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
         event.preventDefault();
       }
       if (event.key === 'Escape') {
+        setPlans([]);
         cancel();
         current.current.onTargetCancel?.();
       }
@@ -546,7 +726,7 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           const previous = visuals.get(token.id);
           if (previous) {
             previous.token = token;
-            previous.label.text = token.name;
+            previous.label.text = tokenLabel(token);
             continue;
           }
           const container = new Container();
@@ -570,7 +750,7 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           });
           initials.anchor.set(0.5);
           const label = new Text({
-            text: token.name,
+            text: tokenLabel(token),
             style: {
               fontFamily: 'Segoe UI, sans-serif',
               fontSize: 13,
@@ -723,7 +903,15 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           const origin = scene.tokens.find((t) => t.id === config.targeting!.casterId);
           if (origin && config.targeting.rangeFeet > 0)
             spellOverlay
-              .circle(origin.x, origin.y, (config.targeting.rangeFeet / 5) * scene.grid.size)
+              .circle(
+                origin.x,
+                origin.y,
+                (Math.sqrt(
+                  Math.max(0, config.targeting.rangeFeet ** 2 - (origin.altitude ?? 0) ** 2),
+                ) /
+                  5) *
+                  scene.grid.size,
+              )
               .stroke({ color: '#e5c38d', width: 1.5 / Math.max(camera.scale, 0.01), alpha: 0.5 });
           if (config.targeting.area)
             drawArea(
@@ -805,6 +993,10 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
         visual.container.position.set(visual.x, visual.y);
         visual.container.alpha = visual.token.visible ? 1 : 0.45;
         visual.container.scale.set((scene.grid.size / 48) * (visual.token.visualScale ?? 1));
+        visual.label.scale.set(1 / (visual.token.visualScale ?? 1));
+        visual.label.position.y = 25 + 4 / (visual.token.visualScale ?? 1);
+        visual.label.visible =
+          !visual.token.summoned || config.selected === id || immediate || !!visual.token.flying;
         const portraitUrl = visual.token.portrait ?? '';
         if (portraitUrl !== visual.portraitUrl) {
           visual.portraitUrl = portraitUrl;
@@ -855,6 +1047,7 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           unconscious: 'Zz',
           haste: 'ϟ',
           lethargy: '⌛',
+          resistance: '◈',
           burning: '♨',
           blessed: '✧',
           hexed: '✦',
@@ -896,13 +1089,7 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           c = snapshot.characters.find((c) => c.id === token.id),
           end = snapped(drag, scene),
           actor = snapshot.combat.actors.find((a) => a.id === token.id),
-          trace = movementTrace(
-            scene,
-            snapshot.combat,
-            token,
-            end,
-            c?.flight.active || !!c?.jumpMode,
-          );
+          trace = movementTrace(scene, snapshot.combat, token, end, token.flying || !!c?.jumpMode);
         const remaining = c ? movementBudget(c, snapshot.combat) - (actor?.moved ?? 0) : Infinity,
           ok = !snapshot.combat.active || trace.cost <= remaining + 0.01;
         walkOverlay
@@ -942,10 +1129,43 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           .fill('#edcea0')
           .circle(endX, endY, 4 / camera.scale)
           .fill('#edcea0');
-        const feet = Math.round((Math.hypot(endX - x, endY - y) / scene.grid.size) * 5);
+        const at = (x: number, y: number) =>
+          [...scene.tokens]
+            .reverse()
+            .find(
+              (t) => Math.hypot(t.x - x, t.y - y) < scene.grid.size * 0.48 * (t.footprint ?? 1),
+            ) ?? { x, y, altitude: 0 };
+        const start = at(x, y),
+          end = at(endX, endY);
+        const distance = feetDistance(start, end, scene.grid.size);
+        const feet = +distance.toFixed(1);
+        const observer =
+          config.tool === 'ruler' && 'id' in start
+            ? snapshot.characters.find((c) => c.id === start.id)
+            : undefined;
+        const range = observer ? darkvisionFeet(observer) : 0;
+        if (range) {
+          const radius =
+            (Math.sqrt(
+              Math.max(0, range ** 2 - ((start.altitude ?? 0) - (end.altitude ?? 0)) ** 2),
+            ) *
+              scene.grid.size) /
+            5;
+          if (radius > 0)
+            ruler
+              .circle(start.x, start.y, radius)
+              .stroke({ color: '#88cce8', alpha: 0.8, width: 1.6 / camera.scale });
+        }
         rulerLabel.text =
           config.tool === 'ruler'
-            ? `${feet} stóp`
+            ? feet +
+              ' stóp' +
+              (range
+                ? ' · widzenie w ciemności ' +
+                  range +
+                  ' stóp · ' +
+                  (distance <= range ? 'w zasięgu' : 'poza zasięgiem')
+                : '')
             : `${config.tool === 'circle' ? 'Promień' : 'Bok'} ${config.measureSizeFeet ?? 20} stóp · podgląd`;
         rulerLabel.position.set((x + endX) / 2, (y + endY) / 2 - 18 / camera.scale);
         rulerLabel.scale.set(1 / camera.scale);
@@ -995,6 +1215,7 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           fogLayer,
           pingLayer,
           markers,
+          marquee,
           walkOverlay,
           walkLabel,
           ruler,
@@ -1069,6 +1290,25 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
       }
     >
       <div className="pixi-host" ref={host} />
+      {(count > 0 || plans.length > 0) && (
+        <div className="formation-bar">
+          {count ? 'Zaznaczono ' + count + ' · przeciągnij pionek' : 'Plan ruchu · ' + plans.length}
+          {turn && !count && (
+            <button disabled={executing} onClick={() => void execute(turn)}>
+              Wykonaj ruch · {snapshot?.scene.tokens.find((t) => t.id === turn.id)?.name}
+            </button>
+          )}
+          {!turn && !count && ' · czeka na turę'}
+          <button
+            onClick={() => {
+              resetGroup.current();
+              setPlans([]);
+            }}
+          >
+            Anuluj
+          </button>
+        </div>
+      )}
       {(loading || failure) && (
         <div className={`map-message ${failure ? 'failure' : ''}`}>
           {failure || 'Rozkładam mapę…'}

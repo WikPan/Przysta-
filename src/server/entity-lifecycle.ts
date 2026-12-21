@@ -33,3 +33,14 @@ export function removeSummon(state: Campaign, id: string) {
   }
   state.combat.revision++;
 }
+
+export function advanceItemSummons(state: Campaign, rounds: number) {
+  for (const pet of [...state.characters]) {
+    const summon = pet.summon;
+    if (!summon?.itemSource || summon.remainingRounds === undefined) continue;
+    summon.remainingRounds = Math.max(0, summon.remainingRounds - rounds);
+    if (summon.remainingRounds) continue;
+    if (state.combat.currentId === pet.id) state.combat.currentId = null;
+    removeSummon(state, pet.id);
+  }
+}

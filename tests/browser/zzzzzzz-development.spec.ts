@@ -199,6 +199,8 @@ test('opportunity reaction opens the attack composer and releases a waiting play
       state = await call<Snapshot>('session:sync');
       await call('combat:command', { kind: 'end', revision: state.combat.revision });
     }
+    // Shield would add another reaction. Restore the original sheet for later scenarios.
+    const borin = structuredClone(state.characters.find((c) => c.id === 'borin')!);
     for (const id of ['borin', 'kobold-1']) {
       state = await call<Snapshot>('session:sync');
       const c = structuredClone(state.characters.find((c) => c.id === id)!);
@@ -276,6 +278,9 @@ test('opportunity reaction opens the attack composer and releases a waiting play
     expect(state.combat.actors.find((a) => a.id === 'kobold-1')?.reaction).toBe(false);
     expect(state.combat.actors.find((a) => a.id === 'kobold-1')?.action).toBe(true);
     await call('combat:command', { kind: 'end', revision: state.combat.revision });
+    state = await call<Snapshot>('session:sync');
+    borin.revision = state.characters.find((c) => c.id === 'borin')!.revision;
+    await call('character:save', { character: borin });
     await player.close();
   } finally {
     socket.disconnect();

@@ -6,12 +6,13 @@ import type { Snapshot } from '../../src/shared/model';
 
 test('DM awards XP, calibrates a map and places a persistent Tiny Hut with unique spell icons', async ({
   page,
+  baseURL,
 }) => {
   test.setTimeout(120000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const local = await (await page.request.get('/api/local-session')).json();
-  const socket = io('http://127.0.0.1:3211', {
+  const socket = io(baseURL!, {
     auth: { credential: local.credential },
     transports: ['websocket'],
     autoConnect: false,

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { blankCharacter, type Character } from '../shared/characters.js';
-import { featureSchema } from '../shared/character-extras.js';
+import { inventoryItemSchema, featureSchema } from '../shared/character-extras.js';
 import type { Campaign } from '../shared/model.js';
 import { snapPosition } from '../shared/model.js';
 import { feetDistance } from '../shared/combat.js';
@@ -40,6 +40,8 @@ export function animateDead(
   }
   const max = 1 + 2 * Math.max(0, slot - 3),
     targets = fiction ? [null] : ids;
+  if (new Set(targets).size !== targets.length)
+    throw new RuleError('Każde ciało można wskazać tylko raz.');
   if (!targets.length || targets.length > max) throw new RuleError(`Wybierz od 1 do ${max} zwłok.`);
   if (state.characters.length + targets.length > 50) throw new RuleError('Limit 50 kart.');
   for (const id of targets)
@@ -59,10 +61,12 @@ export function animateDead(
   for (const id of targets) {
     const corpse = state.scene.tokens.find((t) => t.id === id),
       skeleton = form === 'skeleton';
+    const number =
+      1 + state.characters.filter((p) => p.undeadControl?.casterId === caster.id).length;
     const c = blankCharacter(
       randomUUID(),
       caster.ownerId,
-      `${skeleton ? 'Szkielet' : 'Zombie'} · ${caster.name}`,
+      `${skeleton ? 'Szkielet' : 'Zombie'} ${number} · ${caster.name}`.slice(0, 60),
     );
     c.className = 'Animate Dead · kontrola 24 h';
     c.undeadControl = { casterId: caster.id, remainingMinutes: 1440, controlled: true };
@@ -109,6 +113,30 @@ export function animateDead(
         range: '5 stóp',
       },
     ];
+    if (skeleton) {
+      c.weapons.push({
+        id: 'skeleton-bow',
+        name: 'Krótki łuk',
+        ability: 'dex',
+        proficient: true,
+        equipped: true,
+        attackBonus: 0,
+        damage: { count: 1, sides: '6', bonus: 0, type: 'Kłute' },
+        range: '80/320 stóp',
+        ranged: true,
+        ammunition: 'arrows',
+      });
+      c.inventory.push(
+        inventoryItemSchema.parse({
+          id: randomUUID(),
+          name: 'Strzały',
+          location: 'equipment',
+          quantity: 20,
+          ammo: { kind: 'arrows', attackBonus: 0, magical: false },
+        }),
+      );
+      c.pinned = ['weapon:undead-attack', 'weapon:skeleton-bow'];
+    }
     c.notes =
       'Animate Dead 2014. Polecenie grupie przywołańców za bonus akcję w zasięgu 60 stóp. Kontrolę odnów przed upływem 24 godzin; utratę kontroli potwierdza DM.';
     state.characters.push(c);
@@ -119,7 +147,7 @@ export function animateDead(
       subtitle: c.className,
       kind: 'creature',
       ownerId: c.ownerId,
-      initials: skeleton ? 'Sz' : 'Zo',
+      initials: (skeleton ? 'S' : 'Z') + number,
       color: '#a6b8a0',
       revision: 0,
       visible: true,

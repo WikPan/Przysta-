@@ -16,6 +16,27 @@ export function MapCalibration({
   return (
     <details className="map-calibration">
       <summary>Skalibruj siatkę na obrazie</summary>
+      <p>Mapa bez linii? Wybierz szerokość pola gry. Jedna kratka to 5 stóp.</p>
+      <div className="grid-presets">
+        {[24, 32, 48].map((n) => {
+          const size = Math.round(scene.width / n);
+          return (
+            <button
+              type="button"
+              className="button secondary"
+              key={n}
+              disabled={size < 24 || size > 200}
+              onClick={() => {
+                change({ size, offsetX: 0, offsetY: 0 });
+                setPoints([]);
+                setError('');
+              }}
+            >
+              {n} kolumn
+            </button>
+          );
+        })}
+      </div>
       <p>
         Kliknij dwa przecięcia siatki mapy o znanej odległości. Pierwszy punkt ustawi początek
         nakładki. Obraz pozostaje w oryginalnej rozdzielczości.

@@ -1,4 +1,11 @@
+import { darkvisionFeet, effectiveLanguages } from '../shared/character-extras';
+import { bonusTitle, bonusSummary } from './ForgeBonus';
+import { itemPowers, itemSpell } from '../shared/magic-items';
+import { ItemRuleBuilder } from './ItemRuleBuilder';
+import { ruleText } from '../shared/item-rules';
+import { parseDiceExpression } from '../shared/dice';
 import { FeatRule } from './FeatRule';
+import { Pouch } from './TableTools';
 import { feats } from '../shared/rule-packs';
 import { ItemSigil } from './ArcaneSigil';
 import { carryingLoad } from '../shared/equipment';
@@ -24,6 +31,7 @@ import {
 } from '../shared/characters';
 import {
   armorParts,
+  characterTags,
   effectiveBonuses,
   effectiveFeatures,
   featureLibrary,
@@ -38,6 +46,12 @@ import { Inspect } from './Inspect';
 import { damageTypes, damageNames } from '../shared/progression-schema';
 
 const targetLabels: Record<string, string> = {
+  checks: 'Testy cech i umiejętności',
+  weaponTraining: 'Biegłość w broni',
+  spellHalfCover: 'Ignoruj półosłonę czarem',
+  minSpeed: 'Minimalny ruch',
+  jumpMultiplier: 'Mnożnik skoku',
+  speed: 'Ruch pieszy',
   ac: 'Klasa pancerza',
   attack: 'Ataki bronią',
   damage: 'Obrażenia broni',
@@ -189,6 +203,27 @@ export function BonusRows({
       </div>
       {!target && (
         <div className="bonus-presets" aria-label="Szablony bonusów">
+          <button
+            type="button"
+            className="text-button"
+            disabled={value.length >= 15}
+            onClick={() =>
+              change([
+                ...value,
+                {
+                  id: createId(),
+                  label: 'Nekromancja',
+                  target: 'spellDC',
+                  value: 1,
+                  enabled: true,
+                  note: '',
+                  requiresTags: ['school-necromancy'],
+                },
+              ])
+            }
+          >
+            DC nekromancji +1
+          </button>
           {[
             [
               'Ochrona +1',
@@ -244,6 +279,7 @@ export function BonusRows({
             value={b.target}
             onChange={(e) => update(b.id, { target: e.target.value })}
           >
+            {!targetLabels[b.target] && <option value={b.target}>{bonusSummary(b)}</option>}
             {Object.entries(targetLabels).map(([key, label]) => (
               <option key={key} value={key}>
                 {label}
@@ -266,6 +302,16 @@ export function BonusRows({
           >
             <Trash2 size={13} />
           </button>
+          <label className="bonus-note">
+            Wymagane tagi · wszystkie
+            <ListInput
+              label={'Warunki bonusu ' + (i + 1)}
+              value={b.requiresTags ?? []}
+              change={(requiresTags) => update(b.id, { requiresTags })}
+              placeholder="np. school-necromancy, fey"
+            />
+            <small>Oddziel przecinkiem. Puste pole daje premię bezwarunkową.</small>
+          </label>
           <input
             className="bonus-note"
             aria-label={`Opis bonusu ${i + 1}`}
@@ -588,10 +634,33 @@ export function CharacterTraits({
           {draft ? 'Zamknij edycję' : 'Edytuj cechy'}
         </button>
       </div>
+      <details className="tag-summary">
+        <summary>Tagi postaci · {characterTags(c).length}</summary>
+        {characterTags(c).map((t) => (
+          <span key={t}>{t}</span>
+        ))}
+      </details>
       <div className="trait-summary">
         <div>
           <small>JĘZYKI</small>
-          <p>{c.languages.join(' · ') || 'Nie ustawiono'}</p>
+          <p>{effectiveLanguages(c).join(' · ') || 'Nie ustawiono'}</p>
+        </div>
+        <div>
+          <small>WIDZENIE W CIEMNOŚCI</small>
+          <p>
+            {darkvisionFeet(c) ? darkvisionFeet(c) + ' stóp · sprawdź linijką na mapie' : 'Brak'}
+          </p>
+        </div>
+        <div>
+          <small>WYGLĄD</small>
+          <p>
+            {[
+              c.beard === 'full' ? 'Pełna broda' : c.beard === 'thick' ? 'Gęsta broda' : '',
+              ...(c.appearanceChanges ?? []),
+            ]
+              .filter(Boolean)
+              .join(' · ') || '—'}
+          </p>
         </div>
         <div>
           <small>PANCERZE</small>
@@ -611,19 +680,17 @@ export function CharacterTraits({
             label={b.label}
             content={
               <>
+                <p>{bonusSummary(b)}</p>
                 <p>
-                  {targetLabels[b.target] ?? b.target} · {b.value >= 0 ? '+' : ''}
-                  {b.value}
-                </p>
-                <p>
-                  {b.source} · {b.note}
+                  {b.source} · {b.note} {b.requiresTags?.join(' + ')}
                 </p>
               </>
             }
           >
             <span className={b.value < 0 ? 'negative' : 'positive'}>
-              {b.value >= 0 ? '+' : ''}
-              {b.value} {b.label}
+              {bonusTitle(b.target) === 'Premia'
+                ? (b.value >= 0 ? '+' : '') + b.value + ' ' + b.label
+                : bonusSummary(b)}
             </span>
           </Inspect>
         ))}
@@ -789,7 +856,10 @@ const slug = (s: string) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 80);
+import { RelicActions } from './RelicControls';
 export function InventoryPanel({
+  relicSession,
+  relicNotify,
   character: c,
   location,
   save,
@@ -806,6 +876,8 @@ export function InventoryPanel({
   save: (c: Character) => Promise<boolean>;
   busy: boolean;
   onCast?: (spellId: string, itemId: string) => void;
+  relicSession?: import('./useSession').Session;
+  relicNotify?: (s: string) => void;
   onUse?: (itemId: string) => void;
 }) {
   const [draft, setDraft] = useState<InventoryItem | null>(null),
@@ -849,6 +921,14 @@ export function InventoryPanel({
     );
   };
   const commit = async () => {
+    if (draft?.consumable) {
+      try {
+        parseDiceExpression(draft.consumable.expression);
+      } catch (e) {
+        setError((e as Error).message);
+        return;
+      }
+    }
     const parsed = inventoryItemSchema.safeParse(draft);
     if (!parsed.success) {
       setError(parsed.error.issues[0].message);
@@ -943,6 +1023,7 @@ export function InventoryPanel({
         </label>
       </div>
       {location === 'equipment' && <EquipmentLayout character={c} save={save} busy={busy} />}
+      {location === 'components' && <Pouch card={c} />}
       <div className="sheet-section-heading">
         <div>
           <h2>
@@ -1097,6 +1178,9 @@ export function InventoryPanel({
               </label>
             )}
           </div>
+          {draft.location !== 'components' && (
+            <ItemRuleBuilder c={c} item={draft} change={setDraft} />
+          )}
           <label className="sheet-field">
             <span>Opis / notatka</span>
             <textarea
@@ -1113,7 +1197,20 @@ export function InventoryPanel({
                 aria-label="Rodzaj przedmiotu"
                 value={draft.category ?? 'gear'}
                 onChange={(e) =>
-                  setDraft({ ...draft, category: e.target.value as InventoryItem['category'] })
+                  setDraft({
+                    ...draft,
+                    category: e.target.value as InventoryItem['category'],
+                    consumable:
+                      e.target.value === 'potion'
+                        ? (draft.consumable ?? {
+                            kind: 'healing',
+                            expression: '2d4+2',
+                            cost: 'action',
+                          })
+                        : draft.category === 'potion'
+                          ? null
+                          : draft.consumable,
+                  })
                 }
               >
                 {['weapon', 'armor', 'potion', 'component', 'ammunition', 'gear', 'magic'].map(
@@ -1135,6 +1232,76 @@ export function InventoryPanel({
               />
             </label>
           </div>
+          {draft.category === 'potion' && (
+            <div className="editor-grid">
+              <label>
+                Efekt mikstury
+                <select
+                  value={draft.consumable?.kind ?? ''}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      consumable: e.target.value
+                        ? {
+                            kind: e.target.value as 'healing' | 'temp',
+                            expression: draft.consumable?.expression ?? '2d4+2',
+                            cost: draft.consumable?.cost ?? 'action',
+                          }
+                        : null,
+                    })
+                  }
+                >
+                  <option value="">Opisowy</option>
+                  <option value="healing">Leczenie</option>
+                  <option value="temp">Tymczasowe HP</option>
+                </select>
+              </label>
+              {draft.consumable && (
+                <>
+                  <label>
+                    Rzut mikstury
+                    <input
+                      maxLength={100}
+                      value={draft.consumable.expression}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          consumable: { ...draft.consumable!, expression: e.target.value },
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Koszt mikstury
+                    <select
+                      value={draft.consumable.cost}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          consumable: {
+                            ...draft.consumable!,
+                            cost: e.target.value as 'action' | 'bonus' | 'free',
+                          },
+                        })
+                      }
+                    >
+                      <option value="action">Akcja</option>
+                      <option value="bonus">Bonus akcja</option>
+                      <option value="free">Bez akcji</option>
+                    </select>
+                  </label>
+                </>
+              )}
+            </div>
+          )}
+          <label className="sheet-check">
+            <input
+              type="checkbox"
+              checked={!!draft.quickAccess}
+              onChange={(e) => setDraft({ ...draft, quickAccess: e.target.checked })}
+            />
+            Przypnij do szybkich akcji w walce
+          </label>
           <label className="sheet-check">
             <input
               type="checkbox"
@@ -1151,6 +1318,24 @@ export function InventoryPanel({
             />
             Można rzucać jako przedmiot improwizowany · 1d4, STR, 20/60 stóp
           </label>
+          {draft.tags?.includes('improvised') && (
+            <label className="sheet-check">
+              <input
+                type="checkbox"
+                checked={draft.tags.includes('handaxe')}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    tags: [
+                      ...(draft.tags ?? []).filter((t) => t !== 'handaxe'),
+                      ...(e.target.checked ? ['handaxe'] : []),
+                    ],
+                  })
+                }
+              />
+              Siekierka · zamiast 1d4 użyj 1d6 siecznych + STR
+            </label>
+          )}
           <ItemWearFields item={draft} change={setDraft} />
           {draft.location === 'equipment' && (
             <>
@@ -1380,6 +1565,12 @@ export function InventoryPanel({
                 <ItemSigil item={item} />
                 {item.name}
               </strong>
+              {item.hitRules?.map((r) => (
+                <p key={r.id} className="rule-preview">
+                  {r.enabled ? '' : 'Wyłączony · '}
+                  {ruleText(r)}
+                </p>
+              ))}
               {!!item.tags?.length && (
                 <div className="item-tag-chips">
                   {item.tags.map((tag) => (
@@ -1404,11 +1595,14 @@ export function InventoryPanel({
                   Wyposażony ·{' '}
                   {item.bonuses
                     .filter((b) => b.enabled)
-                    .map((b) => `${b.label} ${b.value > 0 ? '+' : ''}${b.value}`)
+                    .map(bonusSummary)
                     .join(' · ')}
                 </span>
               )}
             </div>
+            {relicSession && relicNotify && (
+              <RelicActions c={c} item={item} session={relicSession} notify={relicNotify} />
+            )}
             {item.spellStoring && (
               <RingStorage
                 item={item}
@@ -1426,40 +1620,59 @@ export function InventoryPanel({
                   disabled={busy || !item.quantity}
                   onClick={() => onUse(item.id)}
                 >
-                  {item.consumable.kind === 'healing' ? 'Wypij / ulecz' : 'Użyj · tymcz. HP'} ·{' '}
-                  {item.consumable.expression}
+                  {item.consumable.kind === 'healing'
+                    ? 'Wypij / ulecz'
+                    : item.consumable.kind === 'temp'
+                      ? 'Użyj · tymcz. HP'
+                      : 'Wypij'}{' '}
+                  ·{' '}
+                  {item.consumable.rounds
+                    ? item.consumable.rounds + ' rund'
+                    : item.consumable.expression}
                 </button>
               )}
-              {item.charges && (
-                <div className="item-charges">
-                  <strong>
-                    {item.charges.remaining}/{item.charges.max} ładunków
-                  </strong>
-                  <small>
-                    {item.charges.recharge === 'dawn'
-                      ? 'Świt'
-                      : item.charges.recharge === 'short'
-                        ? 'Short rest'
-                        : item.charges.recharge === 'long'
-                          ? 'Long rest'
-                          : 'Ręcznie'}
-                  </small>
-                  {item.grantedSpell && onCast && (
-                    <button
-                      disabled={
-                        busy ||
-                        !item.equipped ||
-                        item.location !== 'equipment' ||
-                        !item.quantity ||
-                        !item.charges.remaining ||
-                        (item.requiresAttunement && !item.attuned)
-                      }
-                      onClick={() => onCast(item.grantedSpell, item.id)}
-                    >
-                      Rzuć z przedmiotu
-                    </button>
-                  )}
-                </div>
+              {itemPowers(item).map(
+                (item) =>
+                  item.charges && (
+                    <div key={item.grantedSpell} className="item-charges">
+                      <small>{itemSpell(item, item.grantedSpell)?.name}</small>
+                      <strong>
+                        {item.charges.remaining}/{item.charges.max} ładunków
+                      </strong>
+                      <small>
+                        {item.charges.recharge === 'dawn'
+                          ? 'Świt'
+                          : item.charges.recharge === 'short'
+                            ? 'Short rest'
+                            : item.charges.recharge === 'long'
+                              ? 'Long rest'
+                              : 'Ręcznie'}
+                      </small>
+                      {item.grantedSpell && onCast && (
+                        <button
+                          disabled={
+                            busy ||
+                            !item.equipped ||
+                            item.location !== 'equipment' ||
+                            !item.quantity ||
+                            (!item.charges.remaining &&
+                              !(
+                                item.forge?.slot &&
+                                c.slots[
+                                  (item.forge?.castLevel ??
+                                    itemSpell(item, item.grantedSpell)?.level ??
+                                    0) - 1
+                                ]?.remaining
+                              )) ||
+                            (item.requiresAttunement && !item.attuned)
+                          }
+                          onClick={() => onCast(item.grantedSpell, item.id)}
+                        >
+                          Rzuć z przedmiotu
+                        </button>
+                      )}
+                    </div>
+                  ),
               )}
               <button
                 aria-label={`Usuń sztukę ${item.name}`}

@@ -76,12 +76,15 @@ test('discoverable character manager, full SRD reference, private templates and 
   await builder.getByRole('button', { name: 'Dalej', exact: true }).click();
   await builder.getByLabel('Background w kreatorze').selectOption('soldier');
   await builder.getByLabel('Prowadź przez zaklęcia, ASI i expertise').uncheck();
+  await builder.getByLabel('Rodzaj ASI wizard 4', { exact: true }).selectOption('feat');
+  await builder.getByLabel('Feat wizard 4', { exact: true }).selectOption('alert');
   await builder.getByRole('button', { name: 'Dalej', exact: true }).click();
   await builder.getByRole('button', { name: 'Utwórz postać', exact: true }).click();
   await expect(builder).toHaveCount(0);
   const id = await page.getByLabel('Wybierz postać', { exact: true }).inputValue();
   await library(page);
-  await expect(page.locator('.library-browser>aside>button')).toHaveCount(320);
+  // 319 SRD spells plus Hex and Thorn Whip.
+  await expect(page.locator('.library-browser>aside>button')).toHaveCount(321);
   for (const name of ['Fire Bolt', 'Haste', 'Spike Growth', 'Find Familiar'])
     await addSpell(page, name, id);
   await page.getByRole('button', { name: 'Klasy i rozwój', exact: true }).click();

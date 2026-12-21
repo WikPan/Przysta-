@@ -1,6 +1,9 @@
 import { defineConfig } from '@playwright/test';
 import path from 'node:path';
 
+// Calibration snaps tokens to a new grid and character creation persists across reloads.
+const setupScenarios = /(?:adventure-expansion|equipment-ribbon|growth-readability)\.spec\.ts$/;
+
 export default defineConfig({
   testDir: './tests/browser',
   timeout: 60000,
@@ -17,15 +20,19 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
   },
-  webServer: {
+  projects: [
+    { name: 'table', testIgnore: setupScenarios },
+    { name: 'setup', testMatch: setupScenarios, use: { baseURL: 'http://127.0.0.1:3212' } },
+  ],
+  webServer: ['3211', '3212'].map((port) => ({
     command: 'npm start',
-    url: 'http://127.0.0.1:3211/api/health',
+    url: `http://127.0.0.1:${port}/api/health`,
     env: {
-      PORT: '3211',
-      HOST: '0.0.0.0',
-      DATA_DIR: path.resolve('.test-data', `browser-${Date.now()}`),
+      PORT: port,
+      HOST: '127.0.0.1',
+      DATA_DIR: path.resolve('.test-data', `browser-${port}-${Date.now()}`),
     },
     reuseExistingServer: false,
     timeout: 30000,
-  },
+  })),
 });

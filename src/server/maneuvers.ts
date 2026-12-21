@@ -1,3 +1,4 @@
+import { abilityScore } from '../shared/character-extras.js';
 import type { Campaign, ChatEntry } from '../shared/model.js';
 import { modifier, proficiency, type Character } from '../shared/characters.js';
 import { classLevel } from '../shared/rule-packs.js';
@@ -38,7 +39,10 @@ export function maneuverRider(
     !target.hp.current
   )
     return;
-  const dc = 8 + proficiency(c) + Math.max(modifier(c.abilities.str), modifier(c.abilities.dex));
+  const dc =
+    8 +
+    proficiency(c) +
+    Math.max(modifier(abilityScore(c, 'str')), modifier(abilityScore(c, 'dex')));
   const large = ['tiny', 'small', 'medium', 'large'].includes(target.size);
   if (['Trip Attack', 'Pushing Attack'].includes(name) && !large) {
     combatLog(state, `${name}: cel jest za duży na dodatkowy efekt.`, [c.id, target.id]);

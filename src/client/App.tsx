@@ -48,6 +48,7 @@ import { useSession, type Session } from './useSession';
 import { createId } from './id';
 import { CharacterWorkspace, type SheetTab } from './CharacterWorkspace';
 import { QuickActionDock } from './QuickActionDock';
+import { FormControls } from './TableTools';
 import { signed } from '../shared/characters';
 import { CombatChecks, CombatPanel, CombatSetup, StatusIcon } from './CombatPanel';
 import { CastComposer, type TargetPreview } from './CastComposer';
@@ -687,6 +688,10 @@ export function App() {
   const { scene, me, people } = session.snapshot;
   const isDM = me.role === 'dm';
   const token = scene.tokens.find((item) => item.id === selected);
+  const formCard =
+    token && canControl(me, token)
+      ? session.snapshot.characters.find((c) => c.id === token.id)
+      : undefined;
   const onlineCount = people.filter((person) => person.online).length;
   const online = session.status === 'online';
   if (new URLSearchParams(location.search).get('dice') === '1')
@@ -774,6 +779,8 @@ export function App() {
       <span className="token-info">
         <strong>
           {item.name}
+          {item.flying && <em>↑ Lot {item.altitude ?? 0}′</em>}
+          {item.concentrating && <em>◎ Koncentracja</em>}
           {item.ownerId === me.id && <em>TY</em>}
         </strong>
         <span>{item.visible ? item.subtitle : 'Ukryty przed graczami'}</span>
@@ -1107,6 +1114,10 @@ export function App() {
               tool={tool}
               measureSizeFeet={measureSize}
               onSelect={setSelected}
+              onInspect={(id) => {
+                setSelected(id);
+                setView('sheet');
+              }}
               onError={notify}
               onMetrics={setMetrics}
               targeting={targetPreview}
@@ -1193,7 +1204,7 @@ export function App() {
             <AreaLegend session={session} notify={notify} />
             {castIntent && (
               <CastComposer
-                key={`${castIntent.characterId}:${castIntent.kind}:${castIntent.key}`}
+                key={`${castIntent.characterId}:${castIntent.kind}:${castIntent.key}:${castIntent.metamagic}:${castIntent.maneuver}:${castIntent.offhand}:${castIntent.itemId}:${castIntent.slotSource}`}
                 session={session}
                 intent={castIntent}
                 point={castPoint}
@@ -1491,21 +1502,52 @@ export function App() {
             <>
               {isDM && <PartyEquipment snapshot={session.snapshot} />}
               <div className="scene-panel">
+                {token && formCard && (
+                  <FormControls
+                    key={token.id}
+                    token={token}
+                    card={formCard}
+                    session={session}
+                    notify={notify}
+                  />
+                )}
                 <div className="section-heading">
                   <h3>Drużyna</h3>
-                  <span>{scene.tokens.filter((item) => item.kind === 'hero').length} POSTACIE</span>
-                </div>
-                <div className="token-list">
-                  {scene.tokens.filter((item) => item.kind === 'hero').map(tokenRow)}
-                </div>
-                <div className="section-heading enemy-heading">
-                  <h3>Na scenie</h3>
                   <span>
-                    {scene.tokens.filter((item) => item.kind === 'creature').length} JEDNOSTKI
+                    {scene.tokens.filter((item) => item.kind === 'hero' && !item.summoned).length}{' '}
+                    POSTACIE
                   </span>
                 </div>
                 <div className="token-list">
-                  {scene.tokens.filter((item) => item.kind === 'creature').map(tokenRow)}
+                  {scene.tokens
+                    .filter((item) => item.kind === 'hero' && !item.summoned)
+                    .map(tokenRow)}
+                </div>
+                {scene.tokens.some((item) => item.summoned) && (
+                  <>
+                    <div className="section-heading enemy-heading">
+                      <h3>Przywołania</h3>
+                      <span>{scene.tokens.filter((t) => t.summoned).length}</span>
+                    </div>
+                    <div className="token-list">
+                      {scene.tokens.filter((t) => t.summoned).map(tokenRow)}
+                    </div>
+                  </>
+                )}
+                <div className="section-heading enemy-heading">
+                  <h3>Na scenie</h3>
+                  <span>
+                    {
+                      scene.tokens.filter((item) => item.kind === 'creature' && !item.summoned)
+                        .length
+                    }{' '}
+                    JEDNOSTKI
+                  </span>
+                </div>
+                <div className="token-list">
+                  {scene.tokens
+                    .filter((item) => item.kind === 'creature' && !item.summoned)
+                    .map(tokenRow)}
                 </div>
                 {token ? (
                   <div className="selection-card">
@@ -1519,7 +1561,8 @@ export function App() {
                     </span>
                     <p>
                       {canControl(me, token)
-                        ? 'Możesz przesuwać ten token na mapie.'
+                        ? 'PPM na pionku otwiera kartę. ' +
+                          (isDM ? 'Zaznacz grupę ramką lub Ctrl + klik.' : '')
                         : 'Ten token jest kontrolowany przez innego uczestnika.'}
                     </p>
                     {session.snapshot.characters.some((c) => c.id === token.id) && (

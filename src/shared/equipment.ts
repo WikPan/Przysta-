@@ -1,4 +1,4 @@
-import { itemActive } from './character-extras.js';
+import { itemActive, abilityScore, equipmentHP } from './character-extras.js';
 import type { Character } from './characters.js';
 export function equipmentErrors(c: Character) {
   const errors: string[] = [];
@@ -48,12 +48,45 @@ export function syncEquipment(c: Character, previous?: Character) {
       category: 'none',
       label: 'Bez pancerza',
     });
+  if (previous && !previous.wildShape) syncScoreChanges(c, previous);
+}
+function syncScoreChanges(c: Character, previous: Character) {
+  if (c.progression) {
+    for (const [id, key] of [
+      ['bardic-inspiration', 'cha'],
+      ['unleash-incarnation', 'con'],
+    ] as const) {
+      const pool = c.resources.find((r) => r.id === id);
+      if (!pool || abilityScore(c, key) === abilityScore(previous, key)) continue;
+      pool.max = Math.max(1, Math.floor((abilityScore(c, key) - 10) / 2));
+      // Swapping gear must never restore spent uses.
+      pool.remaining = Math.min(pool.remaining, pool.max);
+    }
+  }
+  {
+    const delta = equipmentHP(c) - equipmentHP(previous);
+    if (delta) {
+      const max = Math.min(9999, Math.max(1, c.hp.max + delta));
+      if (c.hp.current > 0)
+        c.hp.current = Math.min(max, Math.max(0, c.hp.current + max - c.hp.max));
+      c.hp.max = max;
+      if (c.hp.current === 0 && c.lifeState !== 'dead') c.lifeState = 'unconscious';
+    }
+  }
 }
 
+export function spendGear(c: Character, item: Character['inventory'][number], destroy = false) {
+  const active = itemActive(item) && !c.wildShape && (destroy || item.quantity === 1);
+  const before = active
+    ? { ...c, inventory: c.inventory.map((i) => (i === item ? { ...i } : i)) }
+    : null;
+  item.quantity = destroy ? 0 : item.quantity - 1;
+  if (before) syncScoreChanges(c, before);
+}
 /** Basic 2014 carrying capacity. Variant encumbrance is a separate campaign rule. */
 export function carryingLoad(c: Character) {
   const multiplier = { tiny: 0.5, small: 1, medium: 1, large: 2, huge: 4, gargantuan: 8 }[c.size];
   const weight = c.inventory.reduce((sum, item) => sum + item.weight * item.quantity, 0);
-  const capacity = c.abilities.str * 15 * multiplier;
+  const capacity = abilityScore(c, 'str') * 15 * multiplier;
   return { weight, capacity, pushDragLift: capacity * 2, overloaded: weight > capacity };
 }
