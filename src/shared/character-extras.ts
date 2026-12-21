@@ -11,7 +11,7 @@ export const namedBonusSchema = z
     target: z
       .string()
       .regex(
-        /^((scoreFloor|scoreAdd):(str|dex|con|int|wis|cha)|checks|weaponTraining|saveTraining:(str|dex|con|int|wis|cha)|(skillTraining|skillEdge|skillPlus):[a-zA-Z]+|spellHalfCover|minSpeed|jumpMultiplier|speed|ac|attack|damage|spellAttack|spellDC|initiative|saves|save:(str|dex|con|int|wis|cha)|ability:(str|dex|con|int|wis|cha)|skill:[a-zA-Z]+)$/,
+        /^((scoreFloor|scoreAdd):(str|dex|con|int|wis|cha)|proficiency|checks|weaponTraining|saveTraining:(str|dex|con|int|wis|cha)|(skillTraining|skillEdge|skillPlus):[a-zA-Z]+|spellHalfCover|minSpeed|jumpMultiplier|speed|ac|attack|damage|spellAttack|spellDC|initiative|saves|save:(str|dex|con|int|wis|cha)|ability:(str|dex|con|int|wis|cha)|skill:[a-zA-Z]+)$/,
       ),
     value: z.number().int().min(-30).max(30),
     scoreCap: z.number().int().min(1).max(30).optional(),
@@ -48,6 +48,9 @@ export const featureSchema = z.object({
   damageImmunities: z.array(z.enum(damageTypes)).max(13).optional(),
   damageVulnerabilities: z.array(z.enum(damageTypes)).max(13).optional(),
   criticalProtection: z.boolean().optional(),
+  magicMissileImmunity: z.boolean().optional(),
+  stabilizeDying: z.boolean().optional(),
+  doubleHitDieHealing: z.boolean().optional(),
   magicResistance: z.boolean().optional(),
   magicSaveAbilities: z
     .array(z.enum(['str', 'dex', 'con', 'int', 'wis', 'cha']))
@@ -200,7 +203,7 @@ export const inventoryItemSchema = z.object({
     .optional(),
   spellStoring: z
     .object({
-      capacity: z.literal(5),
+      capacity: z.union([z.literal(3), z.literal(5)]),
       spells: z
         .array(
           z.object({
@@ -219,7 +222,7 @@ export const inventoryItemSchema = z.object({
     })
     .refine(
       (value) => value.spells.reduce((sum, s) => sum + s.slotLevel, 0) <= value.capacity,
-      'Pierścień mieści najwyżej 5 kręgów zaklęć.',
+      'Przekroczono pojemność magazynu zaklęć.',
     )
     .optional(),
   category: z
@@ -328,6 +331,18 @@ export const skillGroups = [
   { name: 'Sprawność i skradanie', keys: ['acrobatics', 'athletics', 'sleightOfHand', 'stealth'] },
   { name: 'Teren i opieka', keys: ['animalHandling', 'perception', 'survival', 'medicine'] },
 ];
+/** Same named magic item benefits do not stack; choose one active copy. */
+export function activeBenefitItems(c: Character) {
+  if (c.wildShape) return [];
+  const seen = new Set<string>();
+  return c.inventory.filter((i) => {
+    if (!itemActive(i)) return false;
+    if (!i.magicItemId) return true;
+    if (seen.has(i.magicItemId)) return false;
+    seen.add(i.magicItemId);
+    return true;
+  });
+}
 export function effectiveBonuses(c: Character) {
   return [
     ...c.inventory
@@ -346,9 +361,9 @@ export function effectiveBonuses(c: Character) {
         scoreCap: undefined,
       })),
     ...c.modifiers.map((b) => ({ ...b, source: 'Własny bonus' })),
-    ...(c.wildShape ? [] : c.inventory)
-      .filter(itemActive)
-      .flatMap((i) => i.bonuses.map((b) => ({ ...b, source: i.name, sourceId: i.id }))),
+    ...activeBenefitItems(c).flatMap((i) =>
+      i.bonuses.map((b) => ({ ...b, source: i.name, sourceId: i.id })),
+    ),
   ].filter((b) => b.enabled);
 }
 export function hasShield(c: Character) {
@@ -541,7 +556,7 @@ export function effectiveFeatures(c: Character) {
         }),
       ),
     ...c.features,
-    ...(c.wildShape ? [] : c.inventory).filter(itemActive).flatMap((i) => i.features),
+    ...activeBenefitItems(c).flatMap((i) => i.features),
   ].filter((f) => f.enabled && (!f.exceptRace || f.exceptRace !== ancestryKey(c)));
 }
 export function itemActive(i: InventoryItem) {

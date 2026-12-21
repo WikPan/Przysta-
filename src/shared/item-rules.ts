@@ -2,6 +2,10 @@ import type { ItemRule } from './character-extras.js';
 import { damageNames } from './progression-schema.js';
 import { spellTagNames } from './spell-tags.js';
 export const tagLabels: Record<string, string> = {
+  'bonus-proficiency': 'Premia do biegłości',
+  'immune-magic-missile': 'Blokowanie Magic Missile',
+  'stabilize-dying': 'Stabilizacja na początku tury',
+  'double-hit-die-healing': 'Podwójne leczenie kością wytrzymałości',
   darkvision: 'Widzenie w ciemności',
   'except-dwarf': 'Poza krasnoludami',
   'appearance-dawn': 'Wygląd o świcie',

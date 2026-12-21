@@ -69,6 +69,9 @@ export function blockTags(i: InventoryItem, w?: Weapon) {
     if (f.language) tags.add('language-' + f.language.toLowerCase().replaceAll(' ', '-'));
     if (f.dawnAppearance) tags.add('appearance-dawn');
     for (const d of f.saveAdvantageDamageTypes ?? []) tags.add('save-advantage-' + d);
+    if (f.magicMissileImmunity) tags.add('immune-magic-missile');
+    if (f.stabilizeDying) tags.add('stabilize-dying');
+    if (f.doubleHitDieHealing) tags.add('double-hit-die-healing');
     if (f.criticalProtection) tags.add('critical-protection');
     if (f.magicResistance) tags.add('magic-resistance');
     for (const d of f.damageImmunities ?? []) tags.add('immune-' + d);

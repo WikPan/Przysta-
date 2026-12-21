@@ -31,7 +31,7 @@ export function RingStorage({
     [loading, setLoading] = useState(false),
     [error, setError] = useState('');
   const caster = characters.find((c) => c.id === casterId) ?? character;
-  const spells = caster.spells.filter((s) => s.prepared && s.level >= 1 && s.level <= 5);
+  const spells = caster.spells.filter((s) => s.prepared && s.level >= 1 && s.level <= item.spellStoring!.capacity);
   const selected = spells.find((s) => s.id === spellId),
     used = item.spellStoring!.spells.reduce((sum, s) => sum + s.slotLevel, 0);
   const active =
@@ -43,7 +43,7 @@ export function RingStorage({
     <section className="ring-storage" aria-label={`Zaklęcia: ${item.name}`}>
       <header>
         <strong>Magazyn czarów</strong>
-        <b>{used}/5 kręgów</b>
+        <b>{used}/{item.spellStoring!.capacity} kręgów</b>
       </header>
       {item.spellStoring!.spells.map((entry) => (
         <div className="stored-spell" key={entry.id}>
@@ -66,11 +66,11 @@ export function RingStorage({
         </div>
       ))}
       {!item.spellStoring!.spells.length && (
-        <p>Pierścień jest pusty. Nie odnawia czarów podczas odpoczynku.</p>
+        <p>Magazyn jest pusty. Nie odnawia czarów podczas odpoczynku.</p>
       )}
       {!active && (
         <small>
-          Do rzucania wyposaż i dostrój pierścień. Załadować można również niedostrojony pierścień.
+          Do rzucania wyposaż i dostrój przedmiot. Załadować można również niedostrojony przedmiot.
         </small>
       )}
       {onStore && (
@@ -123,7 +123,7 @@ export function RingStorage({
                 onChange={(e) => setLevel(Number(e.target.value))}
               >
                 {[1, 2, 3, 4, 5]
-                  .filter((n) => n >= (selected?.level ?? 1))
+                  .filter((n) => n >= (selected?.level ?? 1) && n + used <= item.spellStoring!.capacity)
                   .map((n) => (
                     <option key={n} value={n}>
                       {n}. krąg · {caster.slots[n - 1]?.remaining ?? 0} slotów
@@ -142,7 +142,7 @@ export function RingStorage({
             </label>
             <button
               className="button secondary"
-              disabled={busy || loading || !selected}
+              disabled={busy || loading || !selected || used + (source === 'pact' ? caster.pactSlots.level : level) > item.spellStoring!.capacity}
               onClick={async () => {
                 setLoading(true);
                 setError('');

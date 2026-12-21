@@ -1,5 +1,5 @@
 import { ancestryKey } from '../shared/character-extras.js';
-import { abilityScore } from '../shared/character-extras.js';
+import { abilityScore, effectiveFeatures } from '../shared/character-extras.js';
 import { beastForms } from '../shared/beast-forms.js';
 import { itemActive } from '../shared/character-extras.js';
 import { isIncapacitated } from './combat-rules.js';
@@ -570,9 +570,15 @@ export function manageCharacter(
           c.hp.current = Math.min(c.hp.max, c.hp.current + heal);
           audit(state, `${c.name}: short rest · kość wytrzymałości.`, [c.id], {
             label: 'Short rest · leczenie',
-            detail: recovery.minimum
-              ? `Durable: minimum ${recovery.minimum} HP z każdej kości życia (po uwzględnieniu CON).`
-              : undefined,
+            detail:
+              [
+                recovery.minimum ? `Durable: minimum ${recovery.minimum} HP przed mnożnikiem.` : '',
+                effectiveFeatures(c).some((f) => f.doubleHitDieHealing)
+                  ? 'Wyposażenie: podwojone leczenie kością wytrzymałości.'
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined,
             dice: [value],
             bonus: modifier(abilityScore(c, 'con')),
             result: heal,

@@ -1,3 +1,4 @@
+import { abilityScore, effectiveFeatures } from './character-extras.js';
 import type { Character, Ability } from './characters.js';
 import type { Progression } from './progression-schema.js';
 
@@ -123,8 +124,13 @@ export function applyFeatDevelopment(c: Character, old?: Progression | null) {
 }
 
 export function hitDieHealing(c: Character, face: number) {
-  const con = Math.floor((c.abilities.con - 10) / 2),
+  const con = Math.floor((abilityScore(c, 'con') - 10) / 2),
     rolled = Math.max(0, face + con);
   const minimum = c.progression?.feats.includes('durable') ? Math.max(2, 2 * con) : 0;
-  return { amount: Math.max(rolled, minimum), minimum, bonus: con };
+  return {
+    amount:
+      Math.max(rolled, minimum) * (effectiveFeatures(c).some((f) => f.doubleHitDieHealing) ? 2 : 1),
+    minimum,
+    bonus: con,
+  };
 }

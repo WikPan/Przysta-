@@ -140,6 +140,9 @@ const defenses: Record<string, string> = {
   advantageConditions: 'Przewaga na stan',
   magicResistance: 'Przewaga na magię',
   criticalProtection: 'Ochrona przed krytykiem',
+  magicMissileImmunity: 'Blokowanie Magic Missile',
+  stabilizeDying: 'Stabilizacja na początku tury',
+  doubleHitDieHealing: 'Podwójne leczenie kością wytrzymałości',
   nonmagicalResistances: 'Odporność niemagiczna',
   magicalResistances: 'Odporność magiczna',
 };
@@ -466,12 +469,17 @@ export function WeaponForge({
       }
       const key = k === 'resist' ? 'damageResistances' : v;
       const name = senses[key] ?? defenses[key];
-      const value =
-        key === 'magicResistance' || key === 'criticalProtection'
-          ? true
-          : key.endsWith('Conditions')
-            ? ['poisoned']
-            : ['fire'];
+      const value = [
+        'magicResistance',
+        'criticalProtection',
+        'magicMissileImmunity',
+        'stabilizeDying',
+        'doubleHitDieHealing',
+      ].includes(key)
+        ? true
+        : key.endsWith('Conditions')
+          ? ['poisoned']
+          : ['fire'];
       setDraft({
         ...draft,
         features: [
@@ -1519,7 +1527,27 @@ export function WeaponForge({
       'storing',
       'Przechowywanie czarów',
       <>
-        <span>Łącznie 5 kręgów</span>
+        <label>
+          Pojemność magazynu
+          <select
+            aria-label="Pojemność magazynu zaklęć"
+            value={draft.spellStoring.capacity}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                spellStoring: { ...draft.spellStoring!, capacity: Number(e.target.value) as 3 | 5 },
+              })
+            }
+          >
+            <option
+              value={3}
+              disabled={draft.spellStoring.spells.reduce((n, s) => n + s.slotLevel, 0) > 3}
+            >
+              3 kręgi
+            </option>
+            <option value={5}>5 kręgów</option>
+          </select>
+        </label>
         {!draft.spellStoring.spells.length && (
           <button onClick={() => setDraft({ ...draft, spellStoring: undefined })}>Usuń</button>
         )}

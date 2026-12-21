@@ -277,7 +277,8 @@ export type Weapon = z.infer<typeof weaponSchema>;
 export type Spell = z.infer<typeof spellSchema>;
 export type DiceSpec = z.infer<typeof diceSpecSchema>;
 export const modifier = (score: number) => Math.floor((score - 10) / 2);
-export const proficiency = (character: Character) => 2 + Math.floor((character.level - 1) / 4);
+export const proficiency = (character: Character) =>
+  2 + Math.floor((character.level - 1) / 4) + bonusTotal(character, 'proficiency');
 export const signed = (value: number) => (value >= 0 ? `+${value}` : String(value));
 export function armorClass(c: Character) {
   const dex = c.armor.addDex

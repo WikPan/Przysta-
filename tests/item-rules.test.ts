@@ -1,3 +1,9 @@
+import { progressionSchema } from '../src/shared/progression-schema';
+import { hitDieHealing } from '../src/shared/feat-development';
+import { effectiveFeatures } from '../src/shared/character-extras';
+import { proficiency } from '../src/shared/characters';
+import { storeSpell } from '../src/server/magic-items';
+import { magicStoreSchema } from '../src/shared/magic-items';
 import {
   darkvisionFeet,
   effectiveLanguages,
@@ -1100,4 +1106,244 @@ it('grows a beard at dawn on 50 but not 51 and respects capability and attunemen
   expect(c.beard).toBe('none');
   expect(s.chat.filter((e) => e.roll?.formula === '1d100')).toHaveLength(3);
   expect(campaignSchema.safeParse(s).success).toBe(true);
+});
+
+for (const [id, key] of [
+  ['agility', 'dex'],
+  ['fortitude', 'con'],
+  ['insight', 'wis'],
+  ['intellect', 'int'],
+  ['leadership', 'cha'],
+  ['strength', 'str'],
+] as const)
+  it('caps Ioun ' + id + ' without altering the base score and removes it when stowed', () => {
+    const { c } = setup();
+    c.abilities[key] = 19;
+    const stone = wornTemplate('ioun-' + id);
+    c.inventory = [stone];
+    expect(abilityScore(c, key)).toBe(20);
+    expect(c.abilities[key]).toBe(19);
+    c.abilities[key] = 22;
+    expect(abilityScore(c, key)).toBe(22);
+    c.abilities[key] = 15;
+    stone.attuned = false;
+    expect(abilityScore(c, key)).toBe(15);
+    stone.attuned = true;
+    stone.location = 'backpack';
+    expect(abilityScore(c, key)).toBe(15);
+    stone.location = 'equipment';
+    expect(abilityScore(c, key)).toBe(17);
+    const rebuilt = assembleItem(stone, undefined, unpackItem(stone)).item;
+    expect(rebuilt.bonuses).toEqual(stone.bonuses);
+  });
+it('applies Ioun Mastery to expertise, trained saves and both attack types, not raw ability checks', () => {
+  const { c } = setup();
+  c.skillRanks.arcana = 2;
+  c.saveProficiencies = ['int'];
+  const before = [
+    proficiency(c),
+    skillBonus(c, 'arcana'),
+    saveBonus(c, 'int'),
+    saveBonus(c, 'wis'),
+    attackBonus(c, c.weapons[0]),
+    spellAttack(c),
+    spellDC(c),
+    abilityBonus(c, 'str'),
+  ];
+  c.inventory = [wornTemplate('ioun-mastery')];
+  expect([
+    proficiency(c),
+    skillBonus(c, 'arcana'),
+    saveBonus(c, 'int'),
+    saveBonus(c, 'wis'),
+    attackBonus(c, c.weapons[0]),
+    spellAttack(c),
+    spellDC(c),
+    abilityBonus(c, 'str'),
+  ]).toEqual(before.map((n, i) => n + [1, 2, 1, 0, 1, 1, 1, 0][i]));
+  c.inventory[0].equipped = false;
+  expect(proficiency(c)).toBe(before[0]);
+});
+it('removes Ioun protection when attunement ends', () => {
+  const { c } = setup();
+  const base = armorClass(c);
+  c.inventory = [wornTemplate('ioun-protection')];
+  expect(armorClass(c)).toBe(base + 1);
+  c.inventory[0].attuned = false;
+  expect(armorClass(c)).toBe(base);
+});
+it('stores three circles in Ioun Reserve and rejects overflow before spending a slot', () => {
+  const { c, s, dm } = setup();
+  s.combat.active = false;
+  const stone = wornTemplate('ioun-reserve');
+  c.inventory = [stone];
+  const spell = structuredClone(spellLibrary.find((x) => x.id === 'sleep')!);
+  spell.prepared = true;
+  c.spells = [spell];
+  c.slots[2] = { max: 2, remaining: 2 };
+  c.slots[0] = { max: 2, remaining: 2 };
+  const input = magicStoreSchema.parse({
+    requestId: randomUUID(),
+    characterId: c.id,
+    itemId: stone.id,
+    spellId: spell.id,
+    slotLevel: 3,
+  });
+  const dc = spellDC(c, spell);
+  storeSpell(s, dm, input);
+  expect(c.slots[2].remaining).toBe(1);
+  expect(stone.spellStoring!.spells[0].saveDC).toBe(dc);
+  expect(() => storeSpell(s, dm, { ...input, requestId: randomUUID(), slotLevel: 1 })).toThrow(
+    '3 kręgów',
+  );
+  expect(c.slots[0].remaining).toBe(2);
+  expect(stone.spellStoring!.spells).toHaveLength(1);
+  expect(campaignSchema.parse(s).characters[0].inventory[0].spellStoring!.capacity).toBe(3);
+  expect(assembleItem(stone, undefined, unpackItem(stone)).item.spellStoring).toEqual(
+    stone.spellStoring,
+  );
+});
+
+it('blocks every Magic Missile before damage but only resists other force damage', () => {
+  const { s, c, enemy, dm } = setup();
+  s.combat.active = false;
+  s.settings.reviewRolls = false;
+  c.inventory = [];
+  c.spells = [structuredClone(spellLibrary.find((x) => x.id === 'magic-missile')!)];
+  c.spells[0].prepared = true;
+  c.slots[0] = { max: 3, remaining: 3 };
+  const brooch = wornTemplate('brooch-shielding');
+  enemy.inventory = [brooch];
+  const cast = () =>
+    submitAction(
+      s,
+      dm,
+      sheetActionSchema.parse({
+        requestId: randomUUID(),
+        characterId: c.id,
+        kind: 'spell',
+        key: 'magic-missile',
+        slotLevel: 1,
+        mode: 'normal',
+        targeted: true,
+        targetIds: [enemy.id, enemy.id, enemy.id],
+      }),
+      () => 10,
+      () => 3,
+    );
+  cast();
+  expect(enemy.hp.current).toBe(100);
+  expect(
+    s.chat
+      .filter((e) => e.action?.sourceId === 'magic-missile')
+      .flatMap((e) => e.action!.targets ?? [])
+      .every((t) => t.applied && t.blockedReason === 'Brooch of Shielding'),
+  ).toBe(true);
+  expect(damageAdjustment(enemy, 11, 'force', true).amount).toBe(5);
+  brooch.attuned = false;
+  cast();
+  expect(enemy.hp.current).toBe(88);
+});
+it('stabilizes a dying wearer at turn start without rolling or regaining HP, and cannot revive the dead', () => {
+  const { s, c } = setup();
+  c.inventory = [wornTemplate('wound-closure')];
+  c.hp.current = 0;
+  c.deathSaves = { successes: 1, failures: 2, stable: false, lastTurn: '' };
+  const die = vi.fn(() => 1);
+  beginTurn(s, c.id, die);
+  expect(c.hp.current).toBe(0);
+  expect(c.deathSaves.stable).toBe(true);
+  expect(c.deathSaves.failures).toBe(0);
+  expect(die).not.toHaveBeenCalled();
+  c.lifeState = 'dead';
+  c.deathSaves.stable = false;
+  beginTurn(s, c.id, die);
+  expect(c.lifeState).toBe('dead');
+  expect(c.deathSaves.stable).toBe(false);
+});
+it('does not stabilize after a periapt loses attunement', () => {
+  const { s, c } = setup();
+  const amulet = wornTemplate('wound-closure');
+  amulet.attuned = false;
+  c.inventory = [amulet];
+  c.hp.current = 0;
+  c.deathSaves = { successes: 0, failures: 0, stable: false, lastTurn: '' };
+  const die = vi.fn(() => 10);
+  beginTurn(s, c.id, die);
+  expect(die).toHaveBeenCalled();
+  expect(c.deathSaves.stable).toBe(false);
+});
+it('doubles complete hit-die recovery once, using effective CON and Durable before multiplication', () => {
+  const { c } = setup();
+  c.abilities.con = 14;
+  c.inventory = [wornTemplate('wound-closure')];
+  expect(hitDieHealing(c, 3).amount).toBe(10);
+  const duplicate = structuredClone(c.inventory[0]);
+  duplicate.id = 'another-periapt';
+  c.inventory.push(duplicate);
+  expect(hitDieHealing(c, 3).amount).toBe(10);
+  c.inventory.push(wornTemplate('amulet-health'));
+  expect(hitDieHealing(c, 3).amount).toBe(14);
+  c.progression = progressionSchema.parse({
+    raceId: 'human',
+    classes: [{ classId: 'fighter', level: 1 }],
+    feats: ['durable'],
+  });
+  expect(hitDieHealing(c, 1).amount).toBe(16);
+  c.inventory = [];
+  c.abilities.con = 1;
+  expect(hitDieHealing(c, 1).amount).toBe(2);
+});
+it('uses the periapt during real short rest, spends a hit die and caps HP', () => {
+  const { s, c, dm } = setup();
+  s.combat.active = false;
+  c.inventory = [wornTemplate('wound-closure')];
+  c.abilities.con = 14;
+  c.hp = { max: 12, current: 4, temp: 0 };
+  c.hitDice = [{ classId: 'fighter', sides: 10, max: 2, remaining: 2 }];
+  manageCharacter(
+    s,
+    dm,
+    manageSchema.parse({
+      requestId: randomUUID(),
+      kind: 'rest',
+      characterId: c.id,
+      rest: 'short',
+      hitDiceSpend: { fighter: 1 },
+    }),
+    () => 3,
+  );
+  expect(c.hp.current).toBe(12);
+  expect(c.hitDice[0].remaining).toBe(1);
+});
+it('does not stack duplicate Ioun stones but keeps distinct protection effects and another active copy', () => {
+  const { c } = setup();
+  const base = armorClass(c);
+  const first = wornTemplate('ioun-protection'),
+    second = structuredClone(first);
+  second.id = 'second-stone';
+  c.inventory = [first, second];
+  expect(armorClass(c)).toBe(base + 1);
+  first.attuned = false;
+  expect(armorClass(c)).toBe(base + 1);
+  c.inventory.push(wornTemplate('cloak-protection'));
+  expect(armorClass(c)).toBe(base + 2);
+});
+it('round trips the new protection blocks and derives their visible tags', () => {
+  for (const id of ['brooch-shielding', 'wound-closure']) {
+    const item = wornTemplate(id),
+      rebuilt = assembleItem(item, undefined, unpackItem(item)).item;
+    expect(rebuilt.features).toEqual(item.features);
+    expect(rebuilt.tags).toEqual(
+      expect.arrayContaining(
+        id === 'brooch-shielding'
+          ? ['immune-magic-missile', 'resist-force']
+          : ['stabilize-dying', 'double-hit-die-healing'],
+      ),
+    );
+    const { c, s } = setup();
+    c.inventory = [rebuilt];
+    expect(effectiveFeatures(c).length).toBeGreaterThan(0);
+    expect(campaignSchema.parse(s).characters[0].inventory[0].features).toEqual(item.features);
+  }
 });

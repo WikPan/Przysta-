@@ -32,7 +32,7 @@ export function PartyEquipment({ snapshot }: { snapshot: Snapshot }) {
                             : 'Niewyposażony'}
                         {i.charges ? ` · ${i.charges.remaining}/${i.charges.max}` : ''}
                         {i.spellStoring
-                          ? ` · ${i.spellStoring.spells.reduce((n, s) => n + s.slotLevel, 0)}/5 kręgów`
+                          ? ` · ${i.spellStoring.spells.reduce((n, s) => n + s.slotLevel, 0)}/${i.spellStoring.capacity} kręgów`
                           : ''}
                       </small>
                     </li>

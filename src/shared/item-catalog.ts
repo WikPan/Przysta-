@@ -693,6 +693,88 @@ itemCatalog.push(
     5,
   ),
 );
+// The worn state represents an orbiting stone; stowing it disables its blocks.
+itemCatalog.push(
+  ...(
+    [
+      ['agility', 'Agility', 'dex'],
+      ['fortitude', 'Fortitude', 'con'],
+      ['insight', 'Insight', 'wis'],
+      ['intellect', 'Intellect', 'int'],
+      ['leadership', 'Leadership', 'cha'],
+      ['strength', 'Strength', 'str'],
+    ] as const
+  ).map(([id, name, key]) =>
+    enchanted(
+      'ioun-' + id,
+      'Ioun Stone of ' + name,
+      'other',
+      'very rare',
+      [{ ...bonusBlock('scoreAdd:' + key, name, 2), scoreCap: 20 }],
+      'Podczas orbitowania daje +2 do cechy, maksymalnie 20. Wyposażenie oznacza orbitowanie; akcję wypuszczenia lub schowania i przechwycenie rozlicza MG.',
+      ['ioun-stone'],
+    ),
+  ),
+  enchanted(
+    'ioun-protection',
+    'Ioun Stone of Protection',
+    'other',
+    'rare',
+    [bonusBlock('ac', 'Ochrona Ioun', 1)],
+    'Orbitujący kamień daje +1 KP. Wypuszczenie, schowanie i przechwycenie rozlicza MG.',
+    ['ioun-stone'],
+  ),
+  enchanted(
+    'ioun-mastery',
+    'Ioun Stone of Mastery',
+    'other',
+    'legendary',
+    [bonusBlock('proficiency', 'Biegłość Ioun', 1)],
+    'Orbitujący kamień zwiększa premię do biegłości o 1. Wypuszczenie, schowanie i przechwycenie rozlicza MG.',
+    ['ioun-stone'],
+  ),
+);
+const reserveStone = enchanted(
+  'ioun-reserve',
+  'Ioun Stone of Reserve',
+  'other',
+  'rare',
+  [],
+  'Magazynuje łącznie trzy kręgi zaklęć. Zachowuje parametry rzucającego; wyposażenie oznacza orbitowanie. MG rozlicza wypuszczenie i przechwycenie.',
+  ['ioun-stone'],
+);
+reserveStone.item.spellStoring = { capacity: 3, spells: [] };
+itemCatalog.push(reserveStone);
+itemCatalog.push(
+  enchanted(
+    'brooch-shielding',
+    'Brooch of Shielding',
+    'other',
+    'uncommon',
+    [],
+    'Odporność na obrażenia od mocy i niewrażliwość na Magic Missile podczas noszenia i dostrojenia.',
+    [],
+    [
+      passive('brooch-force', 'Odporność · Moc', { damageResistances: ['force'] }),
+      passive('brooch-missile', 'Brooch of Shielding', { magicMissileImmunity: true }),
+    ],
+  ),
+  enchanted(
+    'wound-closure',
+    'Periapt of Wound Closure',
+    'neck',
+    'uncommon',
+    [],
+    'Stabilizuje umierającego na początku jego tury. Podwaja HP odzyskane przez rzut kością wytrzymałości, wraz z modyfikatorem Kondycji.',
+    [],
+    [
+      passive('wound-stabilize', 'Stabilizacja na początku tury', { stabilizeDying: true }),
+      passive('wound-healing', 'Podwójne leczenie kością wytrzymałości', {
+        doubleHitDieHealing: true,
+      }),
+    ],
+  ),
+);
 for (const entry of itemCatalog) {
   const { item, weapon, armor } = entry;
   if (armor) item.armorProfile = armor;

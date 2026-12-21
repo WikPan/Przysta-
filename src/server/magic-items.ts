@@ -47,7 +47,7 @@ export function storeSpell(
     throw new RuleError('Ta postać nie może teraz rzucać czarów.');
   const used = item.spellStoring.spells.reduce((sum, s) => sum + s.slotLevel, 0);
   if (used + input.slotLevel > item.spellStoring.capacity)
-    throw new RuleError('Pierścień mieści łącznie najwyżej 5 kręgów.');
+    throw new RuleError(`Przedmiot mieści łącznie najwyżej ${item.spellStoring.capacity} kręgów.`);
   const source = input.slotSource === 'pact' ? caster.pactSlots : caster.slots[input.slotLevel - 1];
   if (
     !source?.remaining ||
@@ -105,7 +105,7 @@ export function storeSpell(
   if (wearer !== caster) wearer.revision++;
   combatLog(
     state,
-    `${caster.name}: zapisano ${spell.name} (${input.slotLevel}. krąg) w ${item.name}; zajęto ${used + input.slotLevel}/5 kręgów.`,
+    `${caster.name}: zapisano ${spell.name} (${input.slotLevel}. krąg) w ${item.name}; zajęto ${used + input.slotLevel}/${item.spellStoring.capacity} kręgów.`,
     [caster.id, wearer.id],
   );
 }

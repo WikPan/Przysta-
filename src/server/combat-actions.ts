@@ -1,4 +1,4 @@
-import { abilityScore } from '../shared/character-extras.js';
+import { abilityScore, effectiveFeatures } from '../shared/character-extras.js';
 import { syncEquipment } from '../shared/equipment.js';
 import { advanceItemSummons } from './entity-lifecycle.js';
 import { itemPools } from '../shared/magic-items.js';
@@ -168,6 +168,16 @@ export function beginTurn(state: Campaign, id: string, d20 = () => randomInt(1, 
   state.combat.zones = state.combat.zones.filter(
     (z) => !(z.actorId === id && z.expiresRound !== null && state.combat.round >= z.expiresRound),
   );
+  if (
+    c.hp.current === 0 &&
+    c.lifeState !== 'dead' &&
+    !c.deathSaves.stable &&
+    effectiveFeatures(c).some((f) => f.stabilizeDying)
+  ) {
+    c.deathSaves = { successes: 0, failures: 0, stable: true, lastTurn: '' };
+    c.revision++;
+    combatLog(state, c.name + ': automatyczna stabilizacja dzięki wyposażeniu.', [c.id]);
+  }
   deathSave(state, c, d20);
   combatLog(state, `Runda ${state.combat.round} · tura: ${c.name}.`, [id]);
 }
@@ -601,13 +611,14 @@ export function combatCommand(
         throw new RuleError('Najpierw rozlicz oczekujący Counterspell.');
       if (
         action.sourceId === 'magic-missile' &&
-        state.characters
-          .find((c) => c.id === target.id)
-          ?.modifiers.some((m) => m.id === 'reaction-shield')
+        state.characters.find((c) => c.id === target.id) &&
+        (c.modifiers.some((m) => m.id === 'reaction-shield') ||
+          effectiveFeatures(c).some((f) => f.magicMissileImmunity))
       ) {
         target.applied = true;
-        target.blockedReason = 'Shield';
-        combatLog(state, 'Shield blokuje Magic Missile.', [target.id]);
+        target.blockedReason =
+          effectiveFeatures(c).find((f) => f.magicMissileImmunity)?.name ?? 'Shield';
+        combatLog(state, target.blockedReason + ' blokuje Magic Missile.', [target.id]);
         return;
       }
       const check = target.checkId ? combat.checks.find((e) => e.id === target.checkId) : null;

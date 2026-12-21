@@ -2,7 +2,7 @@
 
 Przegląd [publicznego wykazu SRD 5e](https://5e.d20srd.org/srd/magicItems/magicItemsAToZ.htm). Numer odpowiada kolejności nagłówków w wykazie. Polskie nazwy są skrótami roboczymi. Pozycja może obejmować wiele wariantów. Zakres obejmuje 235 grup i nie uwzględnia wszystkich wydanych dodatków.
 
-**Wzorzec** oznacza, że w katalogu jest odpowiednik z działającą mechaniką podstawową. **Część** wskazuje elementy możliwe do złożenia i potrzebne sprawdzenia. **MG** oznacza, że podczas przeglądu nie potwierdzono samodzielnego odtworzenia działania. Sam opis, ikona i tag nie zapewniają automatyzacji. Test odtworzenia danych wszystkich 409 wpisów katalogu sprawdza ich zapis. Osobne testy walki obejmują wybrane efekty.
+**Wzorzec** oznacza, że w katalogu jest odpowiednik z działającą mechaniką podstawową. **Część** wskazuje elementy możliwe do złożenia i potrzebne sprawdzenia. **MG** oznacza, że podczas przeglądu nie potwierdzono samodzielnego odtworzenia działania. Sam opis, ikona i tag nie zapewniają automatyzacji. Test odtworzenia danych wszystkich wpisów katalogu sprawdza ich zapis. Osobne testy walki obejmują wybrane efekty.
 
 | Nr | Grupa | Stan | Mechanika lub ograniczenie |
 |---:|---|---|---|
@@ -35,7 +35,7 @@ Przegląd [publicznego wykazu SRD 5e](https://5e.d20srd.org/srd/magicItems/magic
 | 27 | Karwasze łucznika | Wzorzec | Biegłość łuków krótkich i długich oraz +2 do obrażeń dystansowych z łuku. |
 | 28 | Karwasze obrony | Wzorzec | +2 KP przy jednoczesnym braku pancerza i tarczy. |
 | 29 | Palenisko ognia | MG | Rozliczaj szczególne działanie ręcznie. |
-| 30 | Brosza osłony | Część | Odporność na moc. Brak specjalnego blokowania pocisków |
+| 30 | Brosza osłony | Wzorzec | Odporność na moc oraz blokowanie każdego Magic Missile przed obrażeniami. Wymaga wyposażenia i dostrojenia. |
 | 31 | Latająca miotła | MG | Rozliczaj szczególne działanie ręcznie. |
 | 32 | Świeca przywołania | MG | Rozliczaj szczególne działanie ręcznie. |
 | 33 | Peleryna teleportacji | MG | Rozliczaj szczególne działanie ręcznie. |
@@ -101,7 +101,7 @@ Przegląd [publicznego wykazu SRD 5e](https://5e.d20srd.org/srd/magicItems/magic
 | 93 | Podkowy szybkości | MG | Rozliczaj szczególne działanie ręcznie. |
 | 94 | Nieruchomy pręt | MG | Rozliczaj szczególne działanie ręcznie. |
 | 95 | Twierdza | MG | Rozliczaj szczególne działanie ręcznie. |
-| 96 | Kamień Ioun | MG | Rozliczaj szczególne działanie ręcznie. |
+| 96 | Kamień Ioun | Część | Dziewięć wariantów: sześć cech +2 do 20, KP +1, biegłość +1, magazyn trzech kręgów. Akcja orbitowania, przechwycenie, pochłanianie, regeneracja, Awareness i Sustenance pozostają do wdrożenia. |
 | 97 | Żelazne więzy | MG | Rozliczaj szczególne działanie ręcznie. |
 | 98 | Żelazna flaszka | MG | Rozliczaj szczególne działanie ręcznie. |
 | 99 | Oszczep błyskawicy | MG | Rozliczaj szczególne działanie ręcznie. |
@@ -130,7 +130,7 @@ Przegląd [publicznego wykazu SRD 5e](https://5e.d20srd.org/srd/magicItems/magic
 | 122 | Perła mocy | MG | Rozliczaj szczególne działanie ręcznie. |
 | 123 | Amulet zdrowia przeciw chorobom | MG | Rozliczaj szczególne działanie ręcznie. |
 | 124 | Amulet przeciw truciznom | Wzorzec | Amulet → niewrażliwość na truciznę oraz ochrona przed zatruciem |
-| 125 | Amulet ran | MG | Rozliczaj szczególne działanie ręcznie. |
+| 125 | Amulet ran | Wzorzec | Stabilizacja umierającego na początku tury; podwójne leczenie kością wytrzymałości z CON i Durable. Nie przywraca do życia. |
 | 126 | Napój miłości | MG | Rozliczaj szczególne działanie ręcznie. |
 | 127 | Piszczałki grozy | MG | Rozliczaj szczególne działanie ręcznie. |
 | 128 | Piszczałki szczurów | MG | Rozliczaj szczególne działanie ręcznie. |

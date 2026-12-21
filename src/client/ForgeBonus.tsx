@@ -7,6 +7,7 @@ import { damageNames } from '../shared/progression-schema';
 import { X } from 'lucide-react';
 type Bonus = InventoryItem['bonuses'][number];
 export const targets: Record<string, string> = {
+  proficiency: 'Premia do biegłości',
   ac: 'Klasa pancerza',
   attack: 'Atak bronią',
   damage: 'Obrażenia broni',
