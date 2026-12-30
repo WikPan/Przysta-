@@ -1,3 +1,6 @@
+import { attacked, checkHostility } from './attitudes.js';
+import { feather } from './travel.js';
+import { useMix } from './doses.js';
 import { conditionSuppressed } from '../shared/character-extras.js';
 import { spendGear } from '../shared/equipment.js';
 import { abilityScore } from '../shared/character-extras.js';
@@ -17,7 +20,14 @@ import {
 } from './combat-rules.js';
 import { damageAdjustment, drawD20, rollReview } from './rules-runtime.js';
 import { RuleError } from './errors.js';
-export function useItem(state: Campaign, c: Character, key: string, die: (s: number) => number) {
+export function useItem(
+  state: Campaign,
+  c: Character,
+  key: string,
+  die: (s: number) => number,
+  targetId = '',
+  choice = '',
+) {
   const item = c.inventory.find((i) => i.id === key);
   if (!item?.quantity) throw new RuleError('Brak przedmiotu użytkowego.');
   if (item.inactiveDose) throw new RuleError('Mikstura nie ma aktywnego efektu.');
@@ -35,12 +45,17 @@ export function useItem(state: Campaign, c: Character, key: string, die: (s: num
     return;
   }
   const { kind, rounds = 10, resistance = 'fire' } = item.consumable;
+  if (kind === 'mix') {
+    if (!item.consumable.mix) throw new RuleError('Brak receptury.');
+    return useMix(state, c, item, item.consumable.mix, die, targetId, choice);
+  }
   if (kind !== 'healing' && kind !== 'temp') {
     consumeAction(state, c, item.consumable.cost);
     spendGear(c, item);
     c.revision++;
     addCondition(state, c.id, kind, item.name, c.id, null, rounds, null, 10, 'end', [
       'potion',
+      ...(kind === 'invisible' ? ['break-action'] : []),
       ...(kind === 'resistance' ? ['resist-' + resistance] : []),
     ]);
     combatLog(state, c.name + ' · ' + item.name + ' · ' + rounds + ' rund', [c.id]);
@@ -50,7 +65,10 @@ export function useItem(state: Campaign, c: Character, key: string, die: (s: num
   consumeAction(state, c, item.consumable.cost);
   spendGear(c, item);
   if (item.consumable.kind === 'healing') receiveHealing(state, c, roll.result);
-  else c.hp.temp = Math.max(c.hp.temp, roll.result);
+  else if (roll.result > c.hp.temp) {
+    delete c.hp.tempSource;
+    c.hp.temp = roll.result;
+  }
   c.revision++;
   combatLog(state, `${c.name}: użyto ${item.name} (${roll.result}).`, [c.id], {
     ...roll,
@@ -74,6 +92,10 @@ export function specialAction(
     const token = state.scene.tokens.find((t) => t.id === c.id);
     if (!fallFeet || state.combat.pendingMovement)
       throw new RuleError('Podaj wysokość i zakończ oczekujący ruch.');
+    if (feather(state, c, fallFeet)) {
+      state.combat.revision++;
+      return;
+    }
     const n = Math.min(20, Math.floor(fallFeet / 10)),
       dice = Array.from({ length: n }, () => die(6)),
       raw = dice.reduce((a, b) => a + b, 0);
@@ -225,7 +247,10 @@ export function specialAction(
     const d = maneuverDie(c, 'Rally', die);
     consumeAction(state, c, 'bonus');
     const amount = Math.max(0, d.roll() + modifier(abilityScore(c, 'cha')));
-    target.hp.temp = Math.max(target.hp.temp, amount);
+    if (amount > target.hp.temp) {
+      delete target.hp.tempSource;
+      target.hp.temp = amount;
+    }
     target.revision++;
     combatLog(state, `${c.name}: Rally → ${target.name}: ${amount} THP.`, [c.id, target.id]);
     return;
@@ -299,6 +324,7 @@ export function specialAction(
       'use-object',
     ];
   const shield = key === 'shield-shove';
+  if (shield || ['grapple', 'shove'].includes(key)) checkHostility(state, c.id, targetIds[0]);
   if (shield) {
     if (
       !c.progression?.feats.includes('shield-master') ||
@@ -406,6 +432,7 @@ export function specialAction(
       feetDistance(from, to, state.scene.grid.size) > 5.01
     )
       throw new RuleError('Wybierz cel w zasięgu 5 stóp.');
+    attacked(state, c.id, target.id);
     const left = d20(),
       right = d20(),
       attack = left + skillBonus(c, 'athletics'),

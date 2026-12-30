@@ -1,0 +1,187 @@
+.lineage-forge {
+  position: fixed;
+  inset: 0;
+  z-index: 25000;
+  display: grid;
+  grid-template-columns: clamp(234px, 21vw, 360px) minmax(0, 1fr) clamp(270px, 23vw, 380px);
+  grid-template-rows: 58px minmax(0, 1fr);
+  background: #101720;
+  color: #dce7f3;
+  font-size: 13px;
+}
+.lineage-forge > header {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  padding: 0 20px;
+  gap: 14px;
+  background: #1a222e;
+  color: #f5c282;
+  font-size: 18px;
+  border-bottom: 1px solid #354052;
+}
+.lineage-forge > header span {
+  font-size: 12px;
+  color: #90a9c5;
+}
+.lineage-forge > header button {
+  margin-left: auto;
+}
+.lineage-forge > aside {
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 18px;
+  border-inline: 1px solid #303d4e;
+  scrollbar-width: thin;
+}
+.lineage-forge > main {
+  display: flex;
+  padding: 16px;
+  background: radial-gradient(#253242 1px, transparent 1px) 0 0/19px 19px;
+  min-width: 0;
+}
+.lineage-forge .fb {
+  min-width: 0;
+}
+.lineage-forge .fb-content {
+  overflow-wrap: anywhere;
+  overflow: auto;
+}
+.lineage-forge h3 {
+  margin: 0;
+  color: #f6c287;
+  font: 600 13px/1.5 system-ui;
+  letter-spacing: 1px;
+}
+.lineage-forge label,
+.lineage-forge fieldset {
+  display: grid;
+  gap: 5px;
+  color: #afc7df;
+  font-size: 12px;
+  min-width: 0;
+}
+.lineage-forge fieldset {
+  border: 1px solid #43756e;
+  padding: 12px;
+  border-radius: 8px;
+  gap: 10px;
+}
+.lineage-forge legend {
+  color: #77dbc8;
+}
+.lineage-forge :is(select, input, textarea) {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid #374962;
+  background: #0d141e;
+  color: #e3effb;
+  border-radius: 6px;
+}
+.lineage-forge button:not(.primary) {
+  background: #202d3f;
+  border: 1px solid #34455d;
+  padding: 7px;
+  border-radius: 6px;
+  color: #dfebfc;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.lineage-forge button:not(.primary):is(:hover, [aria-pressed='true']) {
+  border-color: #6adac6;
+  color: #85e6d3;
+  background: #163333;
+}
+.lineage-forge .lf-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.lineage-forge .lf-pair button {
+  flex-direction: column;
+  min-height: 54px;
+  font-size: 12px;
+}
+.lineage-forge svg {
+  color: #e2b777;
+  flex-shrink: 0;
+}
+.lineage-forge footer {
+  position: sticky;
+  bottom: -18px;
+  margin-top: auto;
+  padding: 12px 0 18px;
+  background: #101720;
+}
+.lineage-forge footer button {
+  width: 100%;
+}
+.lineage-forge footer small {
+  display: block;
+  color: #ffbb91;
+}
+.lineage-forge aside > * {
+  flex-shrink: 0;
+}
+@media (max-width: 850px) {
+  .lineage-forge {
+    overflow: auto;
+    grid-template-columns: 215px 450px 255px;
+  }
+}
+
+.lineage-forge aside details summary {
+  cursor: pointer;
+  color: #f6c287;
+  padding: 6px 0;
+}
+.lineage-forge .lf-bases {
+  margin-top: 7px;
+  gap: 6px;
+}
+.lineage-forge .lf-bases button {
+  flex-wrap: wrap;
+  font-size: 12px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  cursor: grab;
+}
+.lf-bases small {
+  color: #8edbcf;
+}
+
+.spell-rules {
+  border-top: 1px solid #35445a;
+  padding: 9px 0;
+}
+.spell-rules summary {
+  color: #ebc78e;
+  cursor: pointer;
+}
+.spell-rules[open],
+.spell-rules fieldset,
+.spell-term {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.spell-rules fieldset {
+  border: 1px solid #405068;
+  border-radius: 8px;
+  margin: 0;
+  padding: 8px;
+}
+.spell-term {
+  border-top: 1px solid #35445a;
+  padding-top: 8px;
+}
+.spell-rules select {
+  min-width: 0;
+  width: 100%;
+}

@@ -1,3 +1,8 @@
+import { creaturePools, poolsFor } from './creature-powers.js';
+import { inspirationDie } from './traditions.js';
+import { oathCharges } from './oaths.js';
+import { powerList } from './domain-powers.js';
+import { unlocked, designDie, designFor, designLevel } from './designs.js';
 import { abilityScore } from './character-extras.js';
 import { ancestrySpells } from './ancestry.js';
 import {
@@ -251,6 +256,14 @@ export const classes: ClassInfo[] = [
     skillCount: 2,
   },
 ];
+export const blankRace = {
+  id: 'custom',
+  name: 'Własna rasa',
+  speed: 30,
+  languages: [] as string[],
+  boost: {},
+  subraces: [] as never[],
+};
 export const races = [
   {
     id: 'dwarf',
@@ -553,8 +566,9 @@ export function hasSubclass(c: Character, id: string) {
 export function slotMaximums(p: Progression) {
   const casters = p.classes.filter(
     (cl) =>
-      ['bard', 'cleric', 'druid', 'sorcerer', 'wizard', 'paladin', 'ranger'].includes(cl.classId) ||
-      ['eldritch-knight', 'arcane-trickster'].includes(cl.subclassId),
+      ['bard', 'cleric', 'druid', 'sorcerer', 'wizard'].includes(cl.classId) ||
+      (cl.level >= 2 && ['paladin', 'ranger'].includes(cl.classId)) ||
+      (cl.level >= 3 && ['eldritch-knight', 'arcane-trickster'].includes(cl.subclassId)),
   );
   if (casters.length === 1) {
     const cl = casters[0];
@@ -592,11 +606,28 @@ export function validateProgression(p: Progression, settings: CampaignSettings) 
     errors.push('Każda klasa powinna wystąpić raz.');
   if (!settings.allowMulticlass && p.classes.length > 1) errors.push('DM wyłączył multiclass.');
   if (!settings.allowFeats && p.feats.length) errors.push('DM wyłączył featy.');
-  if (!races.some((r) => r.id === p.raceId)) errors.push('Wybierz rasę z aktywnej paczki.');
+  const designs = p.designs ?? [];
+  if (
+    new Set(designs.map((d) => d.type + ':' + d.base)).size !== designs.length ||
+    designs.some((d) => !designLevel(p, d))
+  )
+    errors.push('Wariant nie pasuje do postaci.');
+  if (designs.reduce((a, d) => a + d.blocks.length, 0) > 60)
+    errors.push('Maksymalnie 60 własnych bloczków na postać.');
+  if (designs.flatMap((d) => d.blocks).filter((b) => b.effect === 'pool').length > 24)
+    errors.push('Maksymalnie 24 własne pule.');
+  if (
+    !(p.raceId === 'custom' && designFor(p, 'race', 'custom')) &&
+    !races.some((r) => r.id === p.raceId)
+  )
+    errors.push('Wybierz rasę z aktywnej paczki.');
   for (const cl of p.classes) {
     const info = classes.find((i) => i.id === cl.classId)!;
     const selected = info.subclasses.find((s) => s.id === cl.subclassId);
-    if (cl.level >= info.subclassLevel && !selected) errors.push(`Wybierz podklasę ${info.name}.`);
+    const custom = designFor(p, 'subclass', cl.classId);
+    if (cl.subclassId && cl.level < info.subclassLevel) errors.push('Za niski poziom podklasy.');
+    if (cl.level >= info.subclassLevel && !selected && !(custom && cl.subclassId === 'custom'))
+      errors.push(`Wybierz podklasę ${info.name}.`);
     if (selected && !settings.packs.includes(selected.pack as CampaignSettings['packs'][number]))
       errors.push(`Paczka ${selected.pack} jest wyłączona.`);
   }
@@ -638,7 +669,17 @@ export function buildResources(c: Character): ResourcePool[] {
   const level = (id: ClassId) => classLevel(c, id),
     p = c.progression!,
     cha = Math.max(1, modifier(abilityScore(c, 'cha')));
-  const barb = level('barbarian'),
+  const domain = powerList(p),
+    hasPower = (id: string) => domain.some((x) => x.id === id);
+  for (const key of poolsFor(domain.map((x) => x.id))) {
+    const [name, max] = creaturePools[key];
+    add(key, name, max, key === 'legendary' ? 'none' : 'dawn');
+  }
+  const sourceRank = (base: number, matches: (power: (typeof domain)[number]) => boolean) =>
+    Math.max(base, ...domain.filter(matches).map((x) => x.rank));
+  const barb = sourceRank(level('barbarian'), (v) =>
+      ['totem', 'frenzy', 'mindless', 'attuneSpirit'].includes(v.id),
+    ),
     fighter = level('fighter'),
     monk = level('monk'),
     sorc = level('sorcerer'),
@@ -646,7 +687,7 @@ export function buildResources(c: Character): ResourcePool[] {
     druid = level('druid'),
     cleric = level('cleric'),
     paladin = level('paladin'),
-    bard = level('bard');
+    bard = sourceRank(level('bard'), (x) => x.pool === 'bardic-inspiration');
   if (barb)
     add(
       'rage',
@@ -656,9 +697,11 @@ export function buildResources(c: Character): ResourcePool[] {
       'bonus',
       'Otrzymanie obrażeń lub atak na wroga podtrzymuje szał.',
     );
+  if (!fighter && hasPower('chargeStep'))
+    add('action-surge', 'Action Surge', 1, 'short', 'free', 'Odzyskaj akcję.');
   if (fighter) {
     add('second-wind', 'Second Wind', 1, 'short', 'bonus', 'Leczenie 1d10 + poziom Fightera.');
-    if (fighter >= 2)
+    if (fighter >= 2 || hasPower('chargeStep'))
       add(
         'action-surge',
         'Action Surge',
@@ -677,7 +720,7 @@ export function buildResources(c: Character): ResourcePool[] {
         'Przerzut nieudanego save w panelu decyzji o rzucie.',
       );
   }
-  if (monk >= 2) add('ki', 'Ki', monk, 'short', 'free', 'Koszty technik wybierane przez gracza.');
+
   if (sorc >= 2)
     add(
       'sorcery-points',
@@ -688,6 +731,25 @@ export function buildResources(c: Character): ResourcePool[] {
       'Metamagia i elastyczne tworzenie slotów.',
       p.choices.metamagic ?? [],
     );
+
+  if (monk >= 2 || domain.some((x) => x.pool === 'ki'))
+    add(
+      'ki',
+      'Ki',
+      sourceRank(monk, (x) => x.pool === 'ki'),
+      'short',
+      'free',
+      'Koszty technik wybierane przez gracza.',
+    );
+  if (hasPower('natureRest'))
+    add(
+      'natural-recovery',
+      'Natural Recovery',
+      1,
+      'long',
+      'free',
+      'Odzyskaj sloty po krótkim odpoczynku.',
+    );
   if (bard)
     add(
       'bardic-inspiration',
@@ -695,9 +757,12 @@ export function buildResources(c: Character): ResourcePool[] {
       cha,
       bard >= 5 ? 'short' : 'long',
       'bonus',
-      'Kość inspiracji: d' + (bard >= 15 ? 12 : bard >= 10 ? 10 : bard >= 5 ? 8 : 6),
+      'Kość inspiracji: d' + inspirationDie(bard),
     );
-  if (cleric >= 2 || paladin >= 3)
+
+  for (const x of domain)
+    if (oathCharges.includes(x.id)) add(x.id, x.name, 1, 'long', 'action', x.hint);
+  if (cleric >= 2 || paladin >= 3 || domain.some((x) => x.pool === 'channel-divinity'))
     add(
       'channel-divinity',
       'Channel Divinity',
@@ -706,7 +771,7 @@ export function buildResources(c: Character): ResourcePool[] {
       'action',
       'Efekt zależy od podklasy.',
     );
-  if (druid >= 2)
+  if (druid >= 2 || hasPower('moonShift') || hasPower('moonForms') || hasPower('elements'))
     add(
       'wild-shape',
       'Wild Shape',
@@ -735,14 +800,15 @@ export function buildResources(c: Character): ResourcePool[] {
         Math.ceil(wizard / 2) +
         '; bez kręgów 6+.',
     );
-  if (fighter >= 3 && hasSubclass(c, 'battle-master'))
+  const masteryRank = domain.find((x) => x.id === 'superiorityDice')?.rank ?? 0;
+  if (hasPower('superiorityDice'))
     add(
       'superiority',
       'Superiority Dice',
-      fighter >= 15 ? 6 : fighter >= 7 ? 5 : 4,
+      masteryRank >= 15 ? 6 : masteryRank >= 7 ? 5 : 4,
       'short',
       'free',
-      'Kość manewru: d' + (fighter >= 18 ? 12 : fighter >= 10 ? 10 : 8),
+      'Kość manewru: d' + (masteryRank >= 18 ? 12 : masteryRank >= 10 ? 10 : 8),
       p.choices.maneuvers ?? [],
     );
   if (p.feats.includes('lucky'))
@@ -754,7 +820,7 @@ export function buildResources(c: Character): ResourcePool[] {
       'free',
       'Dodatkowe d20 przed zatwierdzeniem własnego ataku, save lub testu.',
     );
-  if (hasSubclass(c, 'genie') && level('warlock') >= 6)
+  if (hasPower('gift'))
     add(
       'elemental-gift',
       'Elemental Gift',
@@ -763,14 +829,23 @@ export function buildResources(c: Character): ResourcePool[] {
       'bonus',
       'Lot 30 stóp przez 10 minut; bez koncentracji.',
     );
-  if (hasSubclass(c, 'echo-knight') && fighter >= 3)
+  if (hasPower('projectionGuard')) add('projectionGuard', 'Shadow Martyr', 1, 'short', 'reaction');
+  if (hasPower('projectionLife'))
+    add(
+      'projectionLife',
+      'Reclaim Potential',
+      Math.max(1, modifier(abilityScore(c, 'con'))),
+      'long',
+      'free',
+    );
+  if (hasPower('echoStrike'))
     add(
       'unleash-incarnation',
       'Unleash Incarnation',
       Math.max(1, modifier(abilityScore(c, 'con'))),
       'long',
       'free',
-      'Dodatkowy atak z pozycji echa; warunki i pozycję potwierdza DM.',
+      'Dodatkowy atak wręcz z pozycji echa w akcji Atak.',
     );
   for (const [lv, spell] of [
     [11, 6],
@@ -796,60 +871,147 @@ export function buildResources(c: Character): ResourcePool[] {
       'free',
       'Jedno rzucenie na long rest, bez slotu, na określonym kręgu.',
     );
+  for (const { b, id, level } of unlocked(p))
+    if (b.effect === 'pool')
+      add(
+        id,
+        b.name,
+        b.scale === 'level' ? level : b.scale === 'proficiency' ? proficiency(c) : b.value,
+        b.recharge,
+        b.cost,
+        b.note,
+      );
+  const wis = Math.max(1, modifier(abilityScore(c, 'wis')));
+  if (hasPower('spellThief'))
+    add('spellThief', 'Spell Thief', 1, 'long', 'reaction', 'Przechwycenie zaklęcia.');
+  if (hasPower('wholeBody'))
+    add('wholeness', 'Wholeness of Body', 1, 'long', 'action', 'Leczenie 3 × poziom mnicha.');
+  if (hasPower('vision'))
+    add(
+      'vision',
+      'Visions of the Past',
+      1,
+      'short',
+      'free',
+      'Skupienie na historii miejsca lub przedmiotu.',
+    );
+  if (hasPower('flare'))
+    add(
+      'warding-flare',
+      'Warding Flare',
+      wis,
+      'long',
+      'reaction',
+      'Włącz reakcję w mocach domeny.',
+    );
+  if (hasPower('priest'))
+    add('war-priest', 'War Priest', wis, 'long', 'bonus', 'Dodatkowy atak bronią po akcji Atak.');
+  if (hasPower('wrath'))
+    add('storm-wrath', 'Wrath of the Storm', wis, 'long', 'reaction', 'Reakcja 2k8 · obrona DEX.');
+  for (const x of domain) {
+    if (
+      [
+        'tides',
+        'fiend-luck',
+        'fey-presence',
+        'entropic',
+        'mistEscape',
+        'delirium',
+        'hell',
+        'vessel',
+        'wish',
+      ].includes(x.pool)
+    )
+      add(
+        x.pool,
+        x.name,
+        1,
+        ['tides', 'hell', 'vessel', 'wish'].includes(x.pool) ? 'long' : 'short',
+        ['mistEscape', 'entropic'].includes(x.pool)
+          ? 'reaction'
+          : ['tides', 'fiend-luck', 'hell'].includes(x.pool)
+            ? 'free'
+            : 'action',
+        x.hint,
+      );
+  }
+  for (const x of domain) {
+    if (['transpose', 'panacea', 'thirdEye', 'shapeSelf'].includes(x.pool))
+      add(
+        x.pool,
+        x.name,
+        1,
+        ['thirdEye', 'shapeSelf'].includes(x.pool) ? 'short' : 'long',
+        'action',
+        x.hint,
+      );
+  }
+  if (domain.some((x) => x.id === 'falseSelf'))
+    add(
+      'illusory-self',
+      'Illusory Self',
+      1,
+      'short',
+      'reaction',
+      'Reakcja automatyczna po włączeniu w panelu mocy.',
+    );
   return output;
+}
+function attackBudget(p: Progression, pactWeapon: boolean) {
+  let count = powerList(p).some((x) => x.id === 'extraStrike') ? 2 : 1;
+  for (const { classId, level } of p.classes) {
+    if (level < 5) continue;
+    if (classId === 'fighter') count = Math.max(count, level >= 20 ? 4 : level >= 11 ? 3 : 2);
+    if (
+      ['barbarian', 'monk', 'paladin', 'ranger'].includes(classId) ||
+      (classId === 'warlock' && pactWeapon && p.choices.invocations?.includes('Thirsting Blade'))
+    )
+      count = Math.max(count, 2);
+  }
+  return count;
 }
 export function weaponAttackBudget(c: Character, pactWeapon = false) {
   if (c.wildShape || c.progression?.automatic === false) return c.attacksPerAction;
-  return Math.max(
-    1,
-    ...(c.progression?.classes ?? []).map((cl) =>
-      cl.classId === 'fighter'
-        ? cl.level >= 20
-          ? 4
-          : cl.level >= 11
-            ? 3
-            : cl.level >= 5
-              ? 2
-              : 1
-        : ['barbarian', 'monk', 'paladin', 'ranger'].includes(cl.classId) && cl.level >= 5
-          ? 2
-          : cl.classId === 'bard' && cl.subclassId === 'valor' && cl.level >= 6
-            ? 2
-            : cl.classId === 'warlock' &&
-                cl.level >= 5 &&
-                pactWeapon &&
-                c.progression?.choices.invocations?.includes('Thirsting Blade')
-              ? 2
-              : 1,
-    ),
-  );
+  return c.progression ? attackBudget(c.progression, pactWeapon) : 1;
 }
 export function applyProgression(c: Character) {
   const p = c.progression;
   if (!p) return;
+  if (powerList(p).some((x) => x.id === 'valorTraining')) {
+    c.proficiencies.armor = [...new Set([...c.proficiencies.armor, 'Medium', 'Shields'])];
+    c.proficiencies.weapons = [...new Set([...c.proficiencies.weapons, 'Martial'])];
+  }
   const speedBonus = p.feats.includes('mobile') ? 10 : 0;
   c.speed = Math.max(0, c.speed - p.speedBonus + speedBonus);
   p.speedBonus = speedBonus;
   c.level = p.classes.reduce((n, cl) => n + cl.level, 0);
   c.className = p.classes
-    .map((cl) => `${classes.find((i) => i.id === cl.classId)!.name} ${cl.level}`)
+    .map(
+      (cl) =>
+        `${designFor(p, 'class', cl.classId)?.name ?? classes.find((i) => i.id === cl.classId)!.name} ${cl.level}`,
+    )
     .join(' / ')
     .slice(0, 60);
   c.subclass = p.classes
     .map(
       (cl) =>
+        designFor(p, 'subclass', cl.classId)?.name ??
         classes.find((i) => i.id === cl.classId)?.subclasses.find((s) => s.id === cl.subclassId)
           ?.name,
     )
     .filter(Boolean)
     .join(' / ')
     .slice(0, 60);
-  const race = races.find((r) => r.id === p.raceId)!;
+  const race = races.find((r) => r.id === p.raceId) ?? blankRace;
+  const design = designFor(p, 'race', p.raceId);
+  if (design?.size) c.size = design.size;
+  if (design?.creature) c.creatureType = design.creature;
   c.ancestry =
+    designFor(p, 'race', p.raceId)?.name ??
     race.name +
-    (p.subraceId
-      ? ' · ' + (race.subraces.find((s) => s.id === p.subraceId)?.name ?? p.subraceId)
-      : '');
+      (p.subraceId
+        ? ' · ' + (race.subraces.find((s) => s.id === p.subraceId)?.name ?? p.subraceId)
+        : '');
   c.resources = buildResources(c);
   const slots = slotMaximums(p);
   c.slots = c.slots.map((old, i) => ({
@@ -865,31 +1027,12 @@ export function applyProgression(c: Character) {
     const old = c.hitDice.find((d) => d.classId === cl.classId);
     return {
       classId: cl.classId,
-      sides: classes.find((i) => i.id === cl.classId)!.die,
+      sides: designDie(p, cl.classId, classes.find((i) => i.id === cl.classId)!.die),
       max: cl.level,
       remaining: Math.max(0, cl.level - (old ? old.max - old.remaining : 0)),
     };
   });
-  c.attacksPerAction = Math.max(
-    1,
-    ...p.classes.map((cl) =>
-      cl.classId === 'fighter'
-        ? cl.level >= 20
-          ? 4
-          : cl.level >= 11
-            ? 3
-            : cl.level >= 5
-              ? 2
-              : 1
-        : ['barbarian', 'monk', 'paladin', 'ranger'].includes(cl.classId) && cl.level >= 5
-          ? 2
-          : cl.classId === 'bard' && cl.subclassId === 'valor' && cl.level >= 6
-            ? 2
-            : cl.classId === 'warlock' && (p.choices.invocations ?? []).includes('Thirsting Blade')
-              ? 2
-              : 1,
-    ),
-  );
+  c.attacksPerAction = attackBudget(p, true);
   c.modifiers = c.modifiers.filter((m) => !m.id.startsWith('progression-'));
   if (p.feats.includes('alert'))
     c.modifiers.push({

@@ -1,5 +1,7 @@
 # Projekt lokalnego stołu RPG
 
+[Sesja przez VPN na Windows — instrukcja dla MG i graczy](docs/test-vpn-windows.md)
+
 Projektujemy narzędzie do prowadzenia sesji dla siebie i znajomych. Pierwszym systemem będzie D&D 5e według zasad z 2014 roku. Wspólny silnik ma umożliwić późniejsze dodawanie innych systemów przez pakiety zasad.
 
 Najważniejszy cel użytkowy: skrócić walki przez ograniczenie szukania opcji, ręcznego liczenia i zapominania o efektach. Najbliższy cel techniczny: dwa komputery wyświetlają tę samą mapę i widzą przesuwanie tokena.

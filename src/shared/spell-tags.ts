@@ -79,6 +79,7 @@ export function spellTags(s: Spell) {
       (t) => t !== 'cantrip' && !t.startsWith('level-') && !t.startsWith('school-'),
     ),
   ];
+  if (s.effectTags.some((t) => t === 'terrain-ice' || t === 'terrain-snow')) tags.push('cold');
   if (s.concentration) tags.push('concentration');
   if (s.ritual) tags.push('ritual');
   if (s.targeting.kind === 'area') tags.push('area');

@@ -1,19 +1,21 @@
 import type { Character, Weapon } from './characters.js';
 export function techniqueWeapon(c: Character, key: string): Weapon | undefined {
   const level = c.progression?.classes.find((p) => p.classId === 'monk')?.level ?? 0;
-  const stone = key === 'scene-stone';
-  if (!stone && !(level >= 2 && key === 'ki-strike')) return;
+  const stone = key === 'scene-stone',
+    unarmed = key === 'basic-unarmed',
+    flat = unarmed && !level && !c.progression?.feats.includes('tavern-brawler');
+  if (!stone && !unarmed && !(level >= 2 && key === 'ki-strike')) return;
   return {
     id: key,
-    name: stone ? 'Kamień z otoczenia' : 'Flurry of Blows · cios',
-    ability: stone ? 'str' : 'finesse',
+    name: unarmed ? 'Cios bez broni' : stone ? 'Kamień z otoczenia' : 'Flurry of Blows · cios',
+    ability: stone || (unarmed && !level) ? 'str' : 'finesse',
     equipped: true,
     proficient: !stone || !!c.progression?.feats.includes('tavern-brawler'),
     attackBonus: 0,
     damage: {
-      count: 1,
+      count: flat ? 0 : 1,
       sides: stone || level < 5 ? '4' : level < 11 ? '6' : level < 17 ? '8' : '10',
-      bonus: 0,
+      bonus: flat ? 1 : 0,
       type: 'Obuchowe',
     },
     range: stone ? '20/60 stóp' : '5 stóp',

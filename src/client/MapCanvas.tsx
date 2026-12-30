@@ -1,4 +1,6 @@
-import { effectiveFeatures } from '../shared/character-extras';
+import { cutout } from '../shared/breaches';
+import { route } from '../shared/route';
+import { domainPower } from '../shared/domain-powers';
 import { darkvisionFeet } from '../shared/character-extras';
 import { measurementPixels, type MeasureTool } from '../shared/map-measurement';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
@@ -9,7 +11,7 @@ import { createId } from './id';
 import type { TargetPreview } from './CastComposer';
 import type { Area } from '../shared/combat';
 import { feetDistance } from '../shared/combat';
-import { movementTrace } from '../shared/movement';
+import { terrainBarrier } from '../shared/movement';
 import { movementBudget } from '../shared/effects';
 import { snapPosition as snapped } from '../shared/model';
 
@@ -72,6 +74,14 @@ type Drag = {
 export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const current = useRef(props);
+  const zonePick = useRef<null | ((p: { x: number; y: number }) => void)>(null);
+  useEffect(() => {
+    const pick = (event: Event) => {
+      zonePick.current = (event as CustomEvent).detail;
+    };
+    window.addEventListener('zone-pick', pick);
+    return () => window.removeEventListener('zone-pick', pick);
+  }, []);
   type Plan = { id: string; revision: number; x: number; y: number };
   const [plans, setPlans] = useState<Plan[]>([]),
     [count, setCount] = useState(0),
@@ -180,6 +190,7 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
       stroke: { x: number; y: number }[] | null = null;
     const markers = new Container();
     const ruler = new Graphics();
+    const lightOverlay = new Graphics();
     const spellOverlay = new Graphics();
     const areaLabels = new Container();
     const fogLayer = new Graphics(),
@@ -356,26 +367,36 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
         event.preventDefault();
         return;
       }
-      const snapPoint = (p: { x: number; y: number }) => ({
-        x: Math.max(
-          0,
-          Math.min(
-            snapshot.scene.width,
-            snapshot.scene.grid.offsetX +
-              Math.round((p.x - snapshot.scene.grid.offsetX) / snapshot.scene.grid.size) *
-                snapshot.scene.grid.size,
-          ),
-        ),
-        y: Math.max(
-          0,
-          Math.min(
-            snapshot.scene.height,
-            snapshot.scene.grid.offsetY +
-              Math.round((p.y - snapshot.scene.grid.offsetY) / snapshot.scene.grid.size) *
-                snapshot.scene.grid.size,
-          ),
-        ),
-      });
+      const snapPoint = (p: { x: number; y: number }) =>
+        current.current.targeting?.cell
+          ? snapPosition(p, snapshot.scene)
+          : {
+              x: Math.max(
+                0,
+                Math.min(
+                  snapshot.scene.width,
+                  snapshot.scene.grid.offsetX +
+                    Math.round((p.x - snapshot.scene.grid.offsetX) / snapshot.scene.grid.size) *
+                      snapshot.scene.grid.size,
+                ),
+              ),
+              y: Math.max(
+                0,
+                Math.min(
+                  snapshot.scene.height,
+                  snapshot.scene.grid.offsetY +
+                    Math.round((p.y - snapshot.scene.grid.offsetY) / snapshot.scene.grid.size) *
+                      snapshot.scene.grid.size,
+                ),
+              ),
+            };
+      if (zonePick.current && !spaceDown && event.button === 0) {
+        const pick = zonePick.current;
+        zonePick.current = null;
+        pick(snapPoint(point));
+        event.preventDefault();
+        return;
+      }
       if (event.button === 2 && !spaceDown && current.current.onWorldConfirm) {
         current.current.onWorldConfirm(snapPoint(point));
         event.preventDefault();
@@ -511,10 +532,12 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
       }
       if (stroke) {
         const scene = current.current.session.snapshot!.scene,
-          p = {
-            x: Math.max(0, Math.min(scene.width, point.x)),
-            y: Math.max(0, Math.min(scene.height, point.y)),
-          };
+          p = current.current.targeting?.cell
+            ? snapPosition(point, scene)
+            : {
+                x: Math.max(0, Math.min(scene.width, point.x)),
+                y: Math.max(0, Math.min(scene.height, point.y)),
+              };
         if (Math.hypot(p.x - stroke.at(-1)!.x, p.y - stroke.at(-1)!.y) > 3 && stroke.length < 200)
           stroke.push(p);
         strokePreview.clear();
@@ -657,6 +680,7 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
         return;
       if (event.code === 'Escape') {
+        zonePick.current = null;
         stroke = null;
         strokePreview.clear();
         current.current.onAnnotationCancel?.();
@@ -848,13 +872,89 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
         overlaySnapshot = snapshot;
         overlayPreview = config.targeting;
         overlayScale = camera.scale;
+        lightOverlay.clear();
+        for (const e of snapshot?.combat.effects ?? []) {
+          const src = scene.tokens.find((t) => t.id === e.actorId);
+          if (!src) continue;
+          if (e.tags.includes('domain-corona') || e.tags.includes('domain-light'))
+            for (const feet of e.tags.includes('domain-light')
+              ? [20, 40]
+              : [e.radius ?? 60, (e.radius ?? 60) + 30]) {
+              const r =
+                (Math.sqrt(Math.max(0, feet ** 2 - (src.altitude ?? 0) ** 2)) * scene.grid.size) /
+                5;
+              lightOverlay
+                .circle(src.x, src.y, r)
+                .fill({ color: 0xffd77e, alpha: 0.11 })
+                .stroke({ width: 2, color: 0xffce70, alpha: 0.65 });
+            }
+          if (e.position && e.tags.includes('domain-copy')) {
+            const { x, y } = e.position,
+              r = scene.grid.size * 0.43;
+            lightOverlay
+              .circle(x, y, r)
+              .fill({ color: 0x956fff, alpha: 0.45 })
+              .stroke({ width: 2, color: 0xe5ccff });
+            lightOverlay
+              .circle(x, y - r * 0.25, r * 0.27)
+              .fill(0xe5ccff)
+              .ellipse(x, y + r * 0.42, r * 0.52, r * 0.26)
+              .fill(0xe5ccff);
+          }
+        }
+        for (const x of scene.tokens)
+          for (const origin of x.wardLights ?? []) {
+            for (const factor of [2, 1]) {
+              const r =
+                (Math.sqrt(
+                  Math.max(0, (origin.radius * factor) ** 2 - (origin.altitude ?? 0) ** 2),
+                ) *
+                  scene.grid.size) /
+                5;
+              if (r)
+                lightOverlay
+                  .circle(origin.x, origin.y, r)
+                  .fill({ color: 0xffcf77, alpha: factor === 1 ? 0.18 : 0.08 })
+                  .stroke({ width: 1, color: 0xffdd97, alpha: 0.4 });
+            }
+          }
+        for (const t of scene.tokens) {
+          if (!t.light) continue;
+          for (const [feet, alpha] of [
+            [t.light.outer, 0.1],
+            [t.light.bright, 0.18],
+          ]) {
+            const radius =
+              (Math.sqrt(Math.max(0, feet ** 2 - (t.flying ? (t.altitude ?? 0) : 0) ** 2)) *
+                scene.grid.size) /
+              5;
+            if (radius)
+              lightOverlay
+                .circle(t.x, t.y, radius)
+                .fill({ color: 0xffcf77, alpha })
+                .stroke({ width: 1, color: 0xffdd97, alpha: alpha * 2 });
+          }
+        }
         spellOverlay.clear();
         const drawArea = (area: Area, color: string) => {
           const factor = scene.grid.size / 5,
             length = area.sizeFeet * factor,
             width = area.widthFeet * factor;
-          if (area.shape === 'circle') spellOverlay.circle(area.x, area.y, length);
-          else {
+          if (area.shape === 'circle') {
+            if (area.ring && length > width) {
+              spellOverlay
+                .circle(area.x, area.y, length)
+                .fill({ color, alpha: 0.14 })
+                .circle(area.x, area.y, length - width)
+                .cut();
+              spellOverlay
+                .circle(area.x, area.y, length)
+                .circle(area.x, area.y, length - width)
+                .stroke({ color, width: 2 / Math.max(camera.scale, 0.01), alpha: 0.9 });
+              return;
+            }
+            spellOverlay.circle(area.x, area.y, length);
+          } else {
             const local =
               area.shape === 'cone'
                 ? [0, 0, length, -length / 2, length, length / 2]
@@ -886,6 +986,12 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           if (effect.area) {
             const spikes = effect.tags?.includes('spike-growth');
             drawArea(effect.area, spikes ? '#88b58b' : '#9f9bd4');
+            for (const b of effect.burns ?? []) {
+              const n = scene.grid.size;
+              spellOverlay
+                .rect(b.x - n / 2, b.y - n / 2, n, n)
+                .fill({ color: b.until === null ? '#242431' : '#f76525', alpha: 0.45 });
+            }
             if (spikes && effect.area.shape === 'circle') {
               const r = (effect.area.sizeFeet * scene.grid.size) / 5,
                 step = scene.grid.size * 0.6;
@@ -899,7 +1005,27 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
                       .stroke({ color: '#a8c58b', alpha: 0.45, width: 1.5 });
             }
           }
-        for (const zone of snapshot.combat.zones) drawArea(zone.area, '#75b9cc');
+        for (const zone of snapshot.combat.zones)
+          drawArea(
+            zone.area,
+            zone.spellId === 'terrain-shelter'
+              ? '#d2b178'
+              : zone.spellId === 'terrain-ice'
+                ? '#65d8ff'
+                : zone.spellId === 'terrain-snow'
+                  ? '#effaff'
+                  : zone.spellId === 'terrain-fog'
+                    ? '#d8dae4'
+                    : zone.spellId === 'small-fire'
+                      ? '#ff8b38'
+                      : zone.spellId === 'terrain-gap'
+                        ? '#ad99d1'
+                        : zone.spellId === 'terrain-stone'
+                          ? '#a1a8af'
+                          : zone.spellId === 'terrain-rough'
+                            ? '#bb9868'
+                            : '#75b9cc',
+          );
         if (config.targeting) {
           const origin = scene.tokens.find((t) => t.id === config.targeting!.casterId);
           if (origin && config.targeting.rangeFeet > 0)
@@ -1022,6 +1148,20 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
         visual.initials.visible = !dead && !visual.portrait.visible;
         visual.body.alpha = dead ? 0.45 : 1;
         visual.halo.clear();
+        if (visual.token.cuts?.length) {
+          const n = visual.token.footprint ?? 3,
+            unit = 48 / n;
+          visual.body.alpha = 0.15;
+          visual.initials.visible = false;
+          for (let y = 0; y < n; y++)
+            for (let x = 0; x < n; x++) {
+              const open = cutout(visual.token.cuts, x, y, 0);
+              visual.halo
+                .rect(x * unit - 24, y * unit - 24, unit, unit)
+                .fill({ color: open ? 0x48caaa : 0x39332d, alpha: open ? 0.25 : 0.88 })
+                .stroke({ color: open ? 0x79ffcc : 0xc2a686, width: 0.55 });
+            }
+        }
         if (visual.token.flying)
           visual.halo
             .moveTo(-28, -10)
@@ -1063,6 +1203,9 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           crusherExposed: '✺',
           slowed: '⏳',
           healingBlocked: '✚×',
+          itemEffect: '✦',
+          jumpSpell: '↑',
+          domain: '✦',
           shocked: 'ϟ×',
         };
         visual.status.text = snapshot.combat.effects
@@ -1090,16 +1233,18 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           c = snapshot.characters.find((c) => c.id === token.id),
           end = snapped(drag, scene),
           actor = snapshot.combat.actors.find((a) => a.id === token.id),
-          trace = movementTrace(
-            scene,
-            snapshot.combat,
-            token,
-            end,
-            token.flying || !!c?.jumpMode,
-            !!c && effectiveFeatures(c).some((f) => f.freeAction),
-          );
+          trace = route(scene, snapshot.combat, c, token, end, !!token.flying || !!c?.jumpMode);
         const remaining = c ? movementBudget(c, snapshot.combat) - (actor?.moved ?? 0) : Infinity,
-          ok = !snapshot.combat.active || trace.cost <= remaining + 0.01;
+          ok =
+            (!snapshot.combat.active || trace.cost <= remaining + 0.01) &&
+            !terrainBarrier(
+              snapshot.combat,
+              scene.grid.size,
+              token,
+              end,
+              !!c && !!domainPower(c, 'stoneGlide'),
+              !!c && !!domainPower(c, 'fluidBody'),
+            );
         walkOverlay
           .circle(token.x, token.y, scene.grid.size * 0.45)
           .stroke({ color: '#bcc5d3', alpha: 0.5, width: 2 / camera.scale })
@@ -1108,7 +1253,7 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           .stroke({ color: ok ? '#a6c6b5' : '#ed8f90', width: 2 / camera.scale, alpha: 0.9 })
           .circle(end.x, end.y, scene.grid.size * 0.47)
           .stroke({ color: ok ? '#a6c6b5' : '#ed8f90', width: 2 / camera.scale });
-        walkLabel.text = `${trace.distance.toFixed(1)} stóp${trace.cost > trace.distance + 0.01 ? ` · koszt ${trace.cost.toFixed(1)}` : ''}${snapshot.combat.active ? ` / ${Math.max(0, remaining).toFixed(1)} dostępne` : ''}\nPuść: ruch · PPM / Esc: anuluj`;
+        walkLabel.text = `${trace.distance.toFixed(1)} stóp${trace.cost > trace.distance + 0.01 ? ` · koszt ${trace.cost.toFixed(1)}` : ''}${snapshot.combat.active ? ` / ${Math.max(0, remaining).toFixed(1)} dostępne` : ''}${trace.slipDC ? ` · Lód ST ${trace.slipDC}` : ''}\nPuść: ruch · PPM / Esc: anuluj`;
         walkLabel.scale.set(1 / camera.scale);
         walkLabel.position.set((token.x + end.x) / 2, (token.y + end.y) / 2 - 30 / camera.scale);
       }
@@ -1216,6 +1361,7 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
         world.addChild(
           background,
           grid,
+          lightOverlay,
           spellOverlay,
           areaLabels,
           drawings,

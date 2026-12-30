@@ -1,3 +1,9 @@
+import { powerList } from '../shared/domain-powers';
+import { spellLists as domainList } from '../shared/spell-lists';
+import { languageChoices as domainLanguages } from '../shared/development';
+import { lineageSchema, type Lineage } from '../shared/progression-schema';
+import { designLevel, designFor } from '../shared/designs';
+import { subclassFeatures } from '../shared/subclass-tracks';
 import { growthErrors } from '../shared/growth';
 import { RacialFeatChoice } from './RacialFeatChoice';
 import { BuilderPreview } from './BuilderPreview';
@@ -14,6 +20,7 @@ import { abilities, abilityNames, skills, modifier, type Character } from '../sh
 import {
   classes,
   races,
+  blankRace,
   maneuvers,
   metamagics,
   invocations,
@@ -34,6 +41,7 @@ export type BuildResult = {
   ownerId?: string;
 };
 export function CharacterBuilder({
+  compendium = [],
   initial,
   mode = 'build',
   settings,
@@ -42,6 +50,7 @@ export function CharacterBuilder({
   rollScores,
   close,
 }: {
+  compendium?: import('../shared/model').Campaign['compendium'];
   initial?: Character;
   mode?: 'build' | 'configure' | 'advance';
   settings: CampaignSettings;
@@ -98,6 +107,63 @@ export function CharacterBuilder({
     ),
     [advanceClass, setAdvanceClass] = useState(firstClass.id),
     [subclasses, setSubclasses] = useState<Record<string, string>>({});
+  const catalog = useMemo(
+    () =>
+      compendium
+        .filter((x) => ['races', 'classes'].includes(x.kind))
+        .flatMap((x) => {
+          const r = lineageSchema.safeParse(x.data);
+          return r.success ? [{ ...r.data, entry: x.id }] : [];
+        }),
+    [compendium],
+  );
+  const chooseDesign = (type: Lineage['type'], base: string, key: string) => {
+    const choice = catalog.find((x) => x.entry === key);
+    const designs = (p.designs ?? []).filter(
+      (d) => !(d.type === type && (type === 'race' || d.base === base)),
+    );
+    if (choice) designs.push(lineageSchema.parse(choice));
+    const r =
+      type === 'race'
+        ? choice
+          ? (races.find((r) => r.id === choice.base) ?? blankRace)
+          : p.raceId === 'custom'
+            ? races.find((r) => r.id === 'human')
+            : undefined
+        : undefined;
+    setP({ ...p, designs, ...(r ? { raceId: r.id, subraceId: r.subraces[0]?.id ?? '' } : {}) });
+    if (type === 'subclass') setSubclasses({ ...subclasses, [base]: choice?.branch ?? '' });
+  };
+  const pickVariant = (type: Lineage['type'], base: string, locked: boolean) => {
+    const choices = catalog.filter((d) => d.type === type && (type === 'race' || d.base === base));
+    const saved = designFor(p, type, base);
+    if (!choices.length && !saved) return null;
+    const label =
+      type === 'race' ? 'Rasa z Kuźni' : type === 'class' ? 'Klasa z Kuźni' : 'Podklasa z Kuźni';
+    return (
+      <label>
+        {label}
+        <select
+          aria-label={label + ' · ' + base}
+          disabled={locked}
+          value={saved ? 'saved' : ''}
+          onChange={(e) => chooseDesign(type, base, e.target.value)}
+        >
+          <option value="">Bez wariantu</option>
+          {saved && (
+            <option value="saved" disabled>
+              {saved.name}
+            </option>
+          )}
+          {choices.map((d) => (
+            <option key={d.entry} value={d.entry}>
+              {d.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  };
   const plan = useMemo(() => {
     const result = structuredClone(p);
     if (mode === 'advance') {
@@ -112,9 +178,10 @@ export function CharacterBuilder({
           ? (subclasses[cl.classId] ?? cl.subclassId)
           : '',
     }));
+    result.designs = result.designs?.filter((d) => designLevel(result, d));
     return result;
   }, [p, mode, advanceClass, subclasses]);
-  const race = races.find((r) => r.id === p.raceId)!,
+  const race = races.find((r) => r.id === p.raceId) ?? blankRace,
     primary = classes.find((cl) => cl.id === plan.classes[0].classId)!,
     total = plan.classes.reduce((n, cl) => n + cl.level, 0);
   const racial = useMemo(() => {
@@ -174,7 +241,7 @@ export function CharacterBuilder({
             }
             onChange={(e) => choose(key, value, e.target.checked, max)}
           />
-          {['skills', 'backgroundSkills'].includes(key)
+          {['skills', 'backgroundSkills', 'natureSkill', 'knowledgeSkills'].includes(key)
             ? (skills[value as keyof typeof skills]?.[0] ?? value)
             : key === 'racialAbilities'
               ? (abilityNames[value as keyof typeof abilityNames] ?? value)
@@ -283,12 +350,18 @@ export function CharacterBuilder({
                       onChange={(e) =>
                         setP({
                           ...p,
+                          designs: p.designs?.filter((d) => d.type !== 'race'),
                           raceId: e.target.value,
                           subraceId:
                             races.find((r) => r.id === e.target.value)!.subraces[0]?.id ?? '',
                         })
                       }
                     >
+                      {p.raceId === 'custom' && (
+                        <option value="custom" disabled>
+                          Własna rasa
+                        </option>
+                      )}
                       {races.map((r) => (
                         <option key={r.id} value={r.id}>
                           {r.name}
@@ -296,6 +369,7 @@ export function CharacterBuilder({
                       ))}
                     </select>
                   </label>
+                  {pickVariant('race', p.raceId, mode === 'advance')}
                   {!!race.subraces.length && (
                     <label>
                       Podrasa
@@ -356,6 +430,7 @@ export function CharacterBuilder({
                             const definition = classes.find((c) => c.id === next.classId)!;
                             setP({
                               ...p,
+                              designs: p.designs?.filter((d) => d.base !== cl.classId),
                               classes: p.classes.map((c, n) => (n === i ? next : c)),
                               choices: {
                                 ...p.choices,
@@ -404,11 +479,22 @@ export function CharacterBuilder({
                                 (previous) => previous.classId === cl.classId,
                               )?.subclassId
                             }
-                            onChange={(e) =>
-                              setSubclasses({ ...subclasses, [cl.classId]: e.target.value })
-                            }
+                            onChange={(e) => {
+                              setP({
+                                ...p,
+                                designs: p.designs?.filter(
+                                  (d) => !(d.type === 'subclass' && d.base === cl.classId),
+                                ),
+                              });
+                              setSubclasses({ ...subclasses, [cl.classId]: e.target.value });
+                            }}
                           >
                             <option value="">Wybierz…</option>
+                            {cl.subclassId === 'custom' && (
+                              <option value="custom">
+                                {designFor(plan, 'subclass', cl.classId)?.name}
+                              </option>
+                            )}
                             {info.subclasses
                               .filter((sub) =>
                                 settings.packs.includes(
@@ -430,7 +516,28 @@ export function CharacterBuilder({
                           </small>
                         </div>
                       )}
+                      {pickVariant(
+                        'class',
+                        cl.classId,
+                        mode === 'advance' &&
+                          !!initial?.progression?.classes.some((c) => c.classId === cl.classId),
+                      )}
+                      {cl.level >= info.subclassLevel &&
+                        pickVariant(
+                          'subclass',
+                          cl.classId,
+                          mode === 'advance' &&
+                            !!initial?.progression?.classes.find((c) => c.classId === cl.classId)
+                              ?.subclassId,
+                        )}
                       <div className="builder-unlocks">
+                        {subclassFeatures(cl.subclassId)
+                          .filter((x) => x.level <= cl.level)
+                          .map((x, n) => (
+                            <span key={n}>
+                              {x.name} · {x.level}{' '}
+                            </span>
+                          ))}
                         <small>Odblokowane do poziomu {cl.level}</small>
                         <p>
                           {classMilestones[cl.classId]
@@ -439,6 +546,55 @@ export function CharacterBuilder({
                             .join(' · ')}
                         </p>
                       </div>
+                      {cl.classId === 'cleric' && cl.subclassId === 'knowledge' && (
+                        <>
+                          {choiceList(
+                            'knowledgeSkills',
+                            'Ekspertyza domeny Wiedzy',
+                            ['arcana', 'history', 'nature', 'religion'],
+                            2,
+                          )}
+                          {choiceList(
+                            'domainLangs',
+                            'Języki domeny Wiedzy',
+                            domainLanguages.filter(
+                              (l) =>
+                                !race.languages.includes(l) && !p.choices.languages?.includes(l),
+                            ),
+                            2,
+                          )}
+                        </>
+                      )}
+                      {cl.classId === 'cleric' && cl.subclassId === 'nature' && (
+                        <>
+                          {choiceList(
+                            'natureSkill',
+                            'Biegłość domeny Natury',
+                            ['animalHandling', 'nature', 'survival'],
+                            1,
+                          )}
+                          <label>
+                            Sztuczka druida
+                            <select
+                              value={p.choices.natureSpell?.[0] ?? 'guidance'}
+                              onChange={(e) =>
+                                setP({
+                                  ...p,
+                                  choices: { ...p.choices, natureSpell: [e.target.value] },
+                                })
+                              }
+                            >
+                              {domainList
+                                .filter((v) => !v.level && v.classes.includes('druid'))
+                                .map((v) => (
+                                  <option key={v.id} value={v.id}>
+                                    {v.name}
+                                  </option>
+                                ))}
+                            </select>
+                          </label>
+                        </>
+                      )}
                       {i > 0 && mode !== 'advance' && (
                         <button
                           onClick={() =>
@@ -652,6 +808,7 @@ export function CharacterBuilder({
                         'survival',
                       ],
                   primary.skillCount +
+                    (powerList(p).some((x) => x.id === 'loreSkills') ? 3 : 0) +
                     (race.id === 'half-elf'
                       ? 2
                       : race.id === 'human' && p.subraceId === 'variant'
@@ -761,8 +918,11 @@ export function CharacterBuilder({
                 </p>
                 {plan.classes.map((cl) => (
                   <p key={cl.classId}>
-                    {classes.find((c) => c.id === cl.classId)!.name} {cl.level} ·{' '}
-                    {cl.subclassId || 'bez podklasy'}
+                    {designFor(plan, 'class', cl.classId)?.name ??
+                      classes.find((c) => c.id === cl.classId)!.name}{' '}
+                    {cl.level} ·{' '}
+                    {designFor(plan, 'subclass', cl.classId)?.name ??
+                      (cl.subclassId || 'bez podklasy')}
                   </p>
                 ))}
                 <p>

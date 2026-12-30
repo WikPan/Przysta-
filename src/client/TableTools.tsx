@@ -70,7 +70,9 @@ export function FormControls({
         <small>
           <Skull size={14} /> {master?.name ?? 'Przywołanie'}{' '}
           {card.undeadControl?.controlled &&
-            ' · ' + Math.ceil(card.undeadControl.remainingMinutes / 60) + ' h kontroli'}
+            (card.undeadControl.permanent
+              ? ' · trwała kontrola'
+              : ' · ' + Math.ceil(card.undeadControl.remainingMinutes / 60) + ' h kontroli')}
         </small>
       )}
       {card.concentration && (

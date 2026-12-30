@@ -1,3 +1,9 @@
+import { startCreatureDrag } from './companion';
+import { decompose, recipes } from '../shared/spell-links';
+import { SpellForge } from './SpellForge';
+import { LineageForge } from './LineageForge';
+import { lineageSchema } from '../shared/progression-schema';
+import { describeDose } from '../shared/doses';
 import { itemPowers, itemSpell } from '../shared/magic-items';
 import { tagLabels } from '../shared/item-rules';
 import { WeaponForge } from './WeaponForge';
@@ -31,7 +37,7 @@ import { createId } from './id';
 import { SpellEditor, WeaponEditor, DiceFields } from './ItemEditors';
 import { CharacterBuilder } from './CharacterBuilder';
 import { backgrounds } from '../shared/backgrounds';
-import { classMilestones } from '../shared/class-milestones';
+import { ClassGuide } from './ClassGuide';
 import { referenceSpell, type ReferenceSpell } from '../shared/spell-reference';
 export { referenceSpell, type ReferenceSpell } from '../shared/spell-reference';
 type Entry = Campaign['compendium'][number];
@@ -126,6 +132,7 @@ export function CharacterManager({
       </div>
       {(build || editing) && (
         <CharacterBuilder
+          compendium={s.compendium}
           initial={editing ?? undefined}
           mode={editing ? (editing.progression ? 'advance' : 'configure') : 'build'}
           settings={s.settings}
@@ -184,7 +191,11 @@ export function LibraryPanel({
   notify,
   selected,
   placeCreature,
+  onDetach,
+  detached,
 }: {
+  onDetach?: (kind: string) => void;
+  detached?: boolean;
   session: Session;
   notify: (s: string) => void;
   selected: string | null;
@@ -193,8 +204,20 @@ export function LibraryPanel({
   const s = session.snapshot!,
     [kind, setKind] = useState(() => {
       const value = new URLSearchParams(location.search).get('kind');
-      return ['spell', 'item', 'creature', 'map'].includes(value ?? '') ? value! : 'spell';
+      return [
+        'spell',
+        'item',
+        'creature',
+        'map',
+        'races',
+        'classes',
+        'feats',
+        'backgrounds',
+      ].includes(value ?? '')
+        ? value!
+        : 'spell';
     }),
+    [designing, setDesigning] = useState(false),
     [scope, setScope] = useState('all'),
     [query, setQuery] = useState(''),
     [level, setLevel] = useState('all'),
@@ -209,6 +232,7 @@ export function LibraryPanel({
       false,
     ),
     [creating, setCreating] = useState(false),
+    [advanced, details] = useState(false),
     [busy, setBusy] = useState(false),
     [shared, setShared] = useState(false),
     [spellDraft, setSpellDraft] = useState<Spell | undefined>(),
@@ -347,7 +371,10 @@ export function LibraryPanel({
     const id = await send({ kind: 'save', entry });
     if (id) {
       setCreating(false);
-      if (forge) {
+      setDesigning(false);
+      if (forge || kind === 'spell') {
+        setLevel('all');
+        setSchool('all');
         setForge(false);
         setQuery('');
         setCategory('all');
@@ -365,6 +392,33 @@ export function LibraryPanel({
           <h1>Kompendium</h1>
           <p>Przeglądaj zasady i szablony. Własne wpisy są prywatne, dopóki ich nie udostępnisz.</p>
         </div>
+        {onDetach && (
+          <button className="button secondary" onClick={() => onDetach(kind)}>
+            Oddziel okno ↗
+          </button>
+        )}
+        {detached && (
+          <button className="button secondary" onClick={() => window.close()}>
+            Zamknij okno
+          </button>
+        )}
+        {(kind === 'classes' || kind === 'races') && (
+          <button className="button primary" onClick={() => setDesigning(true)}>
+            {kind === 'races' ? 'Kuźnia ras' : 'Kuźnia klas i podklas'}
+          </button>
+        )}
+        {designing && (
+          <LineageForge
+            race={kind === 'races'}
+            busy={busy}
+            entries={own.flatMap((e) => {
+              const parsed = lineageSchema.safeParse(e.data);
+              return parsed.success ? [parsed.data] : [];
+            })}
+            close={() => setDesigning(false)}
+            save={(d) => void saveEntry(d, d.name, d.tags, false)}
+          />
+        )}
         {kind === 'item' && (
           <button className="button primary" onClick={() => setForge(true)}>
             <Sword size={16} />
@@ -394,6 +448,7 @@ export function LibraryPanel({
               setCreating(true);
               setShared(false);
               setSpellDraft(undefined);
+              details(false);
               setItemDraft(
                 inventoryItemSchema.parse({
                   id: createId(),
@@ -407,7 +462,7 @@ export function LibraryPanel({
             }}
           >
             <Plus size={15} />
-            Utwórz {kind === 'spell' ? 'zaklęcie' : kind === 'item' ? 'przedmiot' : 'potwora'}
+            {kind === 'spell' ? 'Kuźnia czarów' : 'Utwórz potwora'}
           </button>
         )}
       </header>
@@ -569,6 +624,11 @@ export function LibraryPanel({
                     <button
                       {...props}
                       className={current?.id === e.id ? 'active' : ''}
+                      draggable={e.kind === 'creature' && s.me.role === 'dm'}
+                      onDragStart={(ev) => {
+                        if (e.kind === 'creature' && s.me.role === 'dm')
+                          startCreatureDrag(ev.dataTransfer, e);
+                      }}
                       onClick={() => setChosen(e.id)}
                     >
                       {e.kind === 'spell' ? (
@@ -688,7 +748,7 @@ export function LibraryPanel({
                           ))}
                       </select>
                     )}
-                    {(current.kind !== 'creature' || s.me.role === 'dm') && (
+                    {(current.kind !== 'creature' || (s.me.role === 'dm' && !detached)) && (
                       <button
                         className="button primary"
                         disabled={busy || (['spell', 'item'].includes(current.kind) && !target)}
@@ -716,6 +776,12 @@ export function LibraryPanel({
 
                     {current.kind === 'creature' && s.me.role === 'dm' && placeCreature && (
                       <div className="placement-actions">
+                        {detached && (
+                          <small>
+                            Przeciągnij potwora z listy na mapę lub wybierz tryb i kliknij pole w
+                            oknie stołu.
+                          </small>
+                        )}
                         <button
                           className="button secondary"
                           onClick={() => placeCreature(current, false)}
@@ -743,7 +809,18 @@ export function LibraryPanel({
                       <button
                         className="text-button"
                         onClick={() => {
-                          setSpellDraft(spellSchema.parse({ ...current.data, id: createId() }));
+                          const key = current.data.canonicalId ?? current.data.id;
+                          const template = recipes.find((x) => x.id === key);
+                          const variant = template
+                            ? decompose(template.id, createId())
+                            : spellSchema.parse({ ...current.data, id: createId() });
+                          setShared(false);
+                          details(
+                            !template &&
+                              !variant.forgeLayout &&
+                              !variant.effectTags.some((t) => t.startsWith('terrain-')),
+                          );
+                          setSpellDraft(variant);
                           setCreating(true);
                         }}
                       >
@@ -790,194 +867,211 @@ export function LibraryPanel({
           </div>
         </>
       )}
-      {creating && (
-        <div className="library-editor-modal">
-          <section
-            role="dialog"
-            aria-label={
-              kind === 'creature'
-                ? 'Kreator potworów'
-                : kind === 'item'
-                  ? 'Kreator przedmiotu'
-                  : 'Kreator zaklęcia'
-            }
-          >
-            <header>
-              <h2>
-                {kind === 'creature'
+      {creating && kind === 'spell' && !advanced ? (
+        <SpellForge
+          initial={spellDraft}
+          busy={busy}
+          close={() => setCreating(false)}
+          advanced={(sp) => {
+            setSpellDraft(sp);
+            details(true);
+          }}
+          save={async (sp, sharing) => {
+            await saveEntry(sp, sp.name, sp.effectTags, sharing);
+          }}
+        />
+      ) : (
+        creating && (
+          <div className="library-editor-modal">
+            <section
+              role="dialog"
+              aria-label={
+                kind === 'creature'
                   ? 'Kreator potworów'
                   : kind === 'item'
-                    ? 'Własny przedmiot'
-                    : 'Własne zaklęcie'}
-              </h2>
-              <button
-                className="icon-button"
-                aria-label="Zamknij kreator kompendium"
-                onClick={() => setCreating(false)}
-              >
-                <X size={18} />
-              </button>
-            </header>
-            <label className="check-line">
-              <input
-                type="checkbox"
-                checked={shared}
-                onChange={(e) => setShared(e.target.checked)}
-              />
-              Udostępnij ten wpis uczestnikom kampanii
-            </label>
-            {kind === 'spell' ? (
-              <SpellEditor
-                initial={spellDraft}
-                busy={busy}
-                close={() => setCreating(false)}
-                save={async (sp) => {
-                  await saveEntry({ ...sp, automation: 'automatic' }, sp.name, sp.effectTags);
-                }}
-              />
-            ) : kind === 'item' ? (
-              <ItemTemplateForm
-                value={itemDraft}
-                change={setItemDraft}
-                weapon={itemWeapon}
-                changeWeapon={setItemWeapon}
-                save={() =>
-                  void saveEntry(
-                    {
-                      ...itemDraft,
-                      ...(itemDraft.category === 'weapon'
-                        ? { weapon: { ...itemWeapon, name: itemDraft.name } }
-                        : {}),
-                    },
-                    itemDraft.name,
-                    itemDraft.tags,
-                  )
-                }
-                busy={busy}
-              />
-            ) : (
-              <div className="template-item-form">
-                <label>
-                  Nazwa potwora
-                  <input
-                    aria-label="Nazwa potwora"
-                    value={creature.name}
-                    maxLength={60}
-                    onChange={(e) => setCreature({ ...creature, name: e.target.value })}
-                  />
-                </label>
-                <div className="form-columns">
-                  {(['hp', 'ac', 'speed'] as const).map((k, i) => (
-                    <label key={k}>
-                      {['HP', 'KP', 'Ruch'][i]}
-                      <input
-                        aria-label={`Potwór ${k}`}
-                        type="number"
-                        min={1}
-                        max={k === 'hp' ? 9999 : k === 'speed' ? 300 : 30}
-                        value={creature[k]}
-                        onChange={(e) => setCreature({ ...creature, [k]: Number(e.target.value) })}
-                      />
-                    </label>
-                  ))}
-                </div>
-                <div className="form-columns">
-                  {abilities.map((k) => (
-                    <label key={k}>
-                      {abilityNames[k]}
-                      <input
-                        type="number"
-                        min={1}
-                        max={30}
-                        value={creature.abilities[k]}
-                        onChange={(e) =>
-                          setCreature({
-                            ...creature,
-                            abilities: { ...creature.abilities, [k]: Number(e.target.value) },
-                          })
-                        }
-                      />
-                    </label>
-                  ))}
-                </div>
-                <label>
-                  Opis i cechy
-                  <textarea
-                    value={creature.description}
-                    maxLength={3000}
-                    onChange={(e) => setCreature({ ...creature, description: e.target.value })}
-                  />
-                </label>
-                <label>
-                  Odporności na obrażenia
-                  <select
-                    aria-label="Odporności potwora"
-                    multiple
-                    value={creature.resistances}
-                    onChange={(e) =>
-                      setCreature({
-                        ...creature,
-                        resistances: [...e.target.selectedOptions].map((o) => o.value),
-                      })
-                    }
-                  >
-                    {damageTypes.map((t) => (
-                      <option key={t} value={t}>
-                        {damageNames[t]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Odporności na niemagiczne obrażenia
-                  <select
-                    multiple
-                    value={creature.nonmagicalResistances}
-                    onChange={(e) =>
-                      setCreature({
-                        ...creature,
-                        nonmagicalResistances: [...e.target.selectedOptions].map((o) => o.value),
-                      })
-                    }
-                  >
-                    {damageTypes.map((t) => (
-                      <option key={t} value={t}>
-                        {damageNames[t]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <h3>Ataki</h3>
-                {creature.weapons.map((w) => (
-                  <div className="template-weapon" key={w.id}>
-                    {w.name} · {w.damage.count}d{w.damage.sides} {w.damage.type}
-                    <button type="button" onClick={() => setWeaponEdit(true)}>
-                      Edytuj atak
-                    </button>
-                  </div>
-                ))}
-                {weaponEdit && (
-                  <WeaponEditor
-                    initial={creature.weapons[0]}
-                    busy={false}
-                    close={() => setWeaponEdit(false)}
-                    save={async (w) => {
-                      setCreature({ ...creature, weapons: [w] });
-                      setWeaponEdit(false);
-                    }}
-                  />
-                )}
+                    ? 'Kreator przedmiotu'
+                    : 'Kreator zaklęcia'
+              }
+            >
+              <header>
+                <h2>
+                  {kind === 'creature'
+                    ? 'Kreator potworów'
+                    : kind === 'item'
+                      ? 'Własny przedmiot'
+                      : 'Własne zaklęcie'}
+                </h2>
                 <button
-                  className="button primary"
-                  disabled={busy}
-                  onClick={() => void saveEntry(creature, creature.name, creature.resistances)}
+                  className="icon-button"
+                  aria-label="Zamknij kreator kompendium"
+                  onClick={() => setCreating(false)}
                 >
-                  Zapisz potwora
+                  <X size={18} />
                 </button>
-              </div>
-            )}
-          </section>
-        </div>
+              </header>
+              <label className="check-line">
+                <input
+                  type="checkbox"
+                  checked={shared}
+                  onChange={(e) => setShared(e.target.checked)}
+                />
+                Udostępnij ten wpis uczestnikom kampanii
+              </label>
+              {kind === 'spell' ? (
+                <SpellEditor
+                  initial={spellDraft}
+                  busy={busy}
+                  close={() => setCreating(false)}
+                  save={async (sp) => {
+                    await saveEntry({ ...sp, automation: 'automatic' }, sp.name, sp.effectTags);
+                  }}
+                />
+              ) : kind === 'item' ? (
+                <ItemTemplateForm
+                  value={itemDraft}
+                  change={setItemDraft}
+                  weapon={itemWeapon}
+                  changeWeapon={setItemWeapon}
+                  save={() =>
+                    void saveEntry(
+                      {
+                        ...itemDraft,
+                        ...(itemDraft.category === 'weapon'
+                          ? { weapon: { ...itemWeapon, name: itemDraft.name } }
+                          : {}),
+                      },
+                      itemDraft.name,
+                      itemDraft.tags,
+                    )
+                  }
+                  busy={busy}
+                />
+              ) : (
+                <div className="template-item-form">
+                  <label>
+                    Nazwa potwora
+                    <input
+                      aria-label="Nazwa potwora"
+                      value={creature.name}
+                      maxLength={60}
+                      onChange={(e) => setCreature({ ...creature, name: e.target.value })}
+                    />
+                  </label>
+                  <div className="form-columns">
+                    {(['hp', 'ac', 'speed'] as const).map((k, i) => (
+                      <label key={k}>
+                        {['HP', 'KP', 'Ruch'][i]}
+                        <input
+                          aria-label={`Potwór ${k}`}
+                          type="number"
+                          min={1}
+                          max={k === 'hp' ? 9999 : k === 'speed' ? 300 : 30}
+                          value={creature[k]}
+                          onChange={(e) =>
+                            setCreature({ ...creature, [k]: Number(e.target.value) })
+                          }
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <div className="form-columns">
+                    {abilities.map((k) => (
+                      <label key={k}>
+                        {abilityNames[k]}
+                        <input
+                          type="number"
+                          min={1}
+                          max={30}
+                          value={creature.abilities[k]}
+                          onChange={(e) =>
+                            setCreature({
+                              ...creature,
+                              abilities: { ...creature.abilities, [k]: Number(e.target.value) },
+                            })
+                          }
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <label>
+                    Opis i cechy
+                    <textarea
+                      value={creature.description}
+                      maxLength={3000}
+                      onChange={(e) => setCreature({ ...creature, description: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Odporności na obrażenia
+                    <select
+                      aria-label="Odporności potwora"
+                      multiple
+                      value={creature.resistances}
+                      onChange={(e) =>
+                        setCreature({
+                          ...creature,
+                          resistances: [...e.target.selectedOptions].map((o) => o.value),
+                        })
+                      }
+                    >
+                      {damageTypes.map((t) => (
+                        <option key={t} value={t}>
+                          {damageNames[t]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Odporności na niemagiczne obrażenia
+                    <select
+                      multiple
+                      value={creature.nonmagicalResistances}
+                      onChange={(e) =>
+                        setCreature({
+                          ...creature,
+                          nonmagicalResistances: [...e.target.selectedOptions].map((o) => o.value),
+                        })
+                      }
+                    >
+                      {damageTypes.map((t) => (
+                        <option key={t} value={t}>
+                          {damageNames[t]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <h3>Ataki</h3>
+                  {creature.weapons.map((w) => (
+                    <div className="template-weapon" key={w.id}>
+                      {w.name} · {w.damage.count}d{w.damage.sides} {w.damage.type}
+                      <button type="button" onClick={() => setWeaponEdit(true)}>
+                        Edytuj atak
+                      </button>
+                    </div>
+                  ))}
+                  {weaponEdit && (
+                    <WeaponEditor
+                      initial={creature.weapons[0]}
+                      busy={false}
+                      close={() => setWeaponEdit(false)}
+                      save={async (w) => {
+                        setCreature({ ...creature, weapons: [w] });
+                        setWeaponEdit(false);
+                      }}
+                    />
+                  )}
+                  <button
+                    className="button primary"
+                    disabled={busy}
+                    onClick={() => void saveEntry(creature, creature.name, creature.resistances)}
+                  >
+                    Zapisz potwora
+                  </button>
+                </div>
+              )}
+            </section>
+          </div>
+        )
       )}
       <footer className="library-credit">
         <a href="/credits.html" target="_blank" rel="noreferrer">
@@ -1003,8 +1097,12 @@ function ForgeStats({ data }: { data: Entry['data'] }) {
       {i.consumable && (
         <p>
           {i.quantity} ×{' '}
-          {i.consumable.rounds ? i.consumable.rounds + ' rund' : i.consumable.expression} ·
-          jednorazowe
+          {i.consumable.mix
+            ? i.consumable.mix.parts.map(describeDose).join(' + ')
+            : i.consumable.rounds
+              ? i.consumable.rounds + ' rund'
+              : i.consumable.expression}{' '}
+          · jednorazowe
         </p>
       )}
       {itemPowers(i).map(
@@ -1219,7 +1317,7 @@ function ItemTemplateForm({
           </label>
         </div>
       )}
-      {v.consumable && (
+      {v.consumable && !v.consumable.mix && (
         <div className="form-columns">
           <label>
             Efekt
@@ -1337,8 +1435,9 @@ function ReferenceWiki({
             }))
           : backgrounds;
   const current = entries.find((e) => e.id === chosen) ?? entries[0];
+  const info = kind === 'classes' ? classes.find((c) => c.id === current?.id) : null;
   return (
-    <div className="library-browser">
+    <div className={info ? 'library-browser guide-browser' : 'library-browser'}>
       <aside>
         {entries.map((e) => (
           <button
@@ -1351,44 +1450,18 @@ function ReferenceWiki({
           </button>
         ))}
       </aside>
-      <article className="library-detail">
-        <h2>{current?.name}</h2>
-        <p>{current?.description}</p>
-        {kind === 'classes' && (
-          <>
-            <p className="automation-note">
-              Tabela i opis zasad pokazują, co klasa odblokowuje na kolejnych poziomach. Obsługiwane
-              pule są widoczne na karcie. Szczególne zdolności i wyjątki podklas mogą wymagać
-              decyzji DM-a.
-            </p>
-            <table className="class-level-table">
-              <thead>
-                <tr>
-                  <th>Poziom</th>
-                  <th>Proficiency</th>
-                  <th>Odblokowane zdolności</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(classMilestones[current?.id ?? ''] ?? []).map((features, i) => (
-                  <tr key={i}>
-                    <td>{i + 1}</td>
-                    <td>+{2 + Math.floor(i / 4)}</td>
-                    <td>{features}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p className="field-note">
-              ASI = wzrost atrybutów / opcjonalny feat. Tabela jest przewodnikiem po zasadach; nie
-              oznacza pełnej automatyzacji każdej pozycji.
-            </p>
-            <pre className="class-reference">
-              {chapters.find((c) => c.id === current?.id)?.text ?? 'Wczytywanie rozdziału…'}
-            </pre>
-          </>
-        )}
-      </article>
+      {info ? (
+        <ClassGuide
+          key={info.id}
+          info={info}
+          reference={chapters.find((x) => x.id === info.id)?.text}
+        />
+      ) : (
+        <article className="library-detail">
+          <h2>{current?.name}</h2>
+          <p>{current?.description}</p>
+        </article>
+      )}
     </div>
   );
 }

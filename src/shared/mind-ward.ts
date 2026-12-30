@@ -1,3 +1,4 @@
+import { domainPower } from './domain-powers.js';
 import { effectiveFeatures, itemActive } from './character-extras.js';
 import type { Character } from './characters.js';
 export const mentalKinds = [
@@ -14,6 +15,7 @@ export function mentalWardReason(
   sourceId: string,
   magical = true,
 ) {
+  if (kind === 'mind-reading' && domainPower(target, 'thoughtShield')) return 'Thought Shield';
   if (target.wildShape) return null;
   if (kind === 'telepathy') {
     const rings = target.inventory.filter(

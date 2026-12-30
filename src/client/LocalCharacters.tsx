@@ -1,3 +1,4 @@
+import { designFor, designDie } from '../shared/designs';
 import { applyBackgroundEquipment } from '../shared/background-equipment';
 import { installDevelopmentSpells } from '../shared/development-spells';
 import { applyDevelopment } from '../shared/development';
@@ -133,7 +134,7 @@ async function offlineBuild(
           cl.level >
           (initial.progression!.classes.find((old) => old.classId === cl.classId)?.level ?? 0),
       )!,
-      sides = classes.find((cl) => cl.id === gained.classId)!.die;
+      sides = designDie(p, gained.classId, classes.find((cl) => cl.id === gained.classId)!.die);
     p.hpHistory.push({
       classId: gained.classId,
       value:
@@ -148,7 +149,7 @@ async function offlineBuild(
     p.hpHistory = [];
     for (const cl of p.classes)
       for (let i = 0; i < cl.level; i++) {
-        const sides = classes.find((def) => def.id === cl.classId)!.die,
+        const sides = designDie(p, cl.classId, classes.find((def) => def.id === cl.classId)!.die),
           first = !p.hpHistory.length;
         p.hpHistory.push({
           classId: cl.classId,
@@ -174,9 +175,9 @@ async function offlineBuild(
   }
   if (!initial)
     c.speed =
-      (races.find((r) => r.id === p.raceId)?.speed ?? 30) +
-      (p.raceId === 'elf' && p.subraceId === 'wood' ? 5 : 0) +
-      p.speedBonus;
+      (designFor(p, 'race', p.raceId)?.speed ??
+        (races.find((r) => r.id === p.raceId)?.speed ?? 30) +
+          (p.raceId === 'elf' && p.subraceId === 'wood' ? 5 : 0)) + p.speedBonus;
   generatedFeatures(c);
   if (!initial) {
     c.size = ['halfling', 'gnome'].includes(p.raceId) ? 'small' : 'medium';

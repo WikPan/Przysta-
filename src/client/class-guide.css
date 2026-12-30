@@ -1,0 +1,136 @@
+.library-browser.guide-browser {
+  grid-template-columns: clamp(158px, 17%, 255px) minmax(0, 1fr);
+}
+.guide-browser .class-guide {
+  display: block;
+  width: 100%;
+  padding: clamp(12px, 2vw, 30px);
+  background: #121820;
+  scrollbar-width: thin;
+}
+.class-guide > header,
+.class-guide section small,
+.guide-branches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.class-guide > header {
+  justify-content: space-between;
+  color: #efbc79;
+}
+.class-guide > header small {
+  letter-spacing: 1.6px;
+  font-size: 10px;
+}
+.class-guide > header h2 {
+  color: #f6f0de;
+  font: 600 32px Georgia;
+  margin: 6px 0 15px;
+}
+.class-guide > section {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(134px, 1fr));
+  gap: 9px;
+}
+.class-guide > section div {
+  background: #1b2532;
+  padding: 12px;
+  border: 1px solid #334056;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.class-guide section small {
+  color: #97b1cb;
+  margin-bottom: 8px;
+}
+.guide-branches {
+  flex-wrap: wrap;
+  margin: 20px 0 15px;
+}
+.guide-branches button {
+  border: 1px solid #3c4657;
+  background: #1a222f;
+  color: #c2d1e5;
+  border-radius: 6px;
+  padding: 8px 13px;
+  cursor: pointer;
+}
+.guide-branches button[aria-pressed='true'] {
+  color: #ffdaa0;
+  border-color: #976d3d;
+  background: #382c20;
+}
+.guide-scroll {
+  overflow: auto;
+  border: 1px solid #353f51;
+  border-radius: 8px;
+}
+.class-guide .class-level-table {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.class-guide .class-level-table :is(td, th) {
+  padding: 9px 8px;
+  line-height: 1.5;
+  text-align: center;
+  border-bottom: 1px solid #273041;
+}
+.class-guide .class-level-table th {
+  color: #aec6df;
+  background: #1e2939;
+}
+.class-guide .class-level-table tbody td:is(:nth-child(3), :nth-child(4)),
+.class-guide .class-level-table thead tr:first-child th:is(:nth-child(3), :nth-child(4)) {
+  text-align: left;
+  min-width: 132px;
+}
+.class-guide .class-level-table td span {
+  display: block;
+  color: #ffce90;
+}
+.class-guide .class-level-table td b {
+  color: #c5b7ff;
+  display: block;
+  background: #302942;
+  border-radius: 4px;
+  min-width: 19px;
+}
+.class-guide .class-level-table tbody tr:hover {
+  background: #243346;
+}
+.class-guide details {
+  margin: 18px 0;
+  color: #b8cce8;
+}
+.class-guide summary {
+  cursor: pointer;
+}
+.class-guide .class-reference {
+  width: 100%;
+  max-width: 90ch;
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+@media (max-width: 750px) {
+  .library-browser.guide-browser {
+    grid-template-columns: 1fr;
+  }
+}
+
+.class-guide .class-level-table thead th {
+  font-size: 11px;
+}
+.class-guide .class-level-table tbody td:nth-child(n + 5),
+.class-guide .class-level-table thead tr + tr th {
+  padding-inline: 4px;
+  width: 30px;
+}
+.class-guide .class-level-table tbody td b {
+  font-variant-numeric: tabular-nums;
+}
+.class-guide .class-level-table tbody td:nth-child(4) span + span {
+  margin-top: 5px;
+}

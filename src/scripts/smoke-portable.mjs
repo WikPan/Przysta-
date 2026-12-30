@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { chromium, expect } from '@playwright/test';
 await mkdir('.test-data', { recursive: true });
 const version = JSON.parse(await readFile('package.json', 'utf8')).version;
-const executable = path.resolve(`release/Przystan-${version}-Przenosna.exe`),
+const executable = path.resolve(process.argv[2] ?? `release/Przystan-${version}-Przenosna.exe`),
   runs = [];
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 async function exists(filename) {
@@ -157,6 +157,131 @@ try {
   await expect(forge).toHaveCount(0);
   await expect(library.locator('.library-browser>aside')).toContainText('Pas nocnego strażnika');
   console.log('EXE wczytał pas krasnoludów i zapisał odmianę z widzeniem na 90 stóp.');
+  await library.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+  await forge.getByLabel('Wzorzec z katalogu').selectOption('ring-regeneration');
+  await expect(forge.getByLabel('Kość regeneracji')).toHaveValue('6');
+  await expect(forge.getByLabel('Jednostka odrastania')).toHaveValue('days');
+  await expect(forge.getByLabel('Stały czas odrastania')).toHaveValue('1');
+  await expect(forge.getByLabel('Kość odrastania')).toHaveValue('6');
+  await forge.getByLabel('Jednostka odrastania').selectOption('hours');
+  await forge.getByLabel('Odstęp w minutach').fill('15');
+  await forge.getByLabel('Nazwa przedmiotu', { exact: true }).fill('Pierścień odnowy');
+  await forge.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+  await expect(forge).toHaveCount(0);
+  await expect(library.locator('.library-browser>aside')).toContainText('Pierścień odnowy');
+  console.log(
+    'EXE zapisał pierścień regenerujący 1d6 HP co 15 minut z odrastaniem po 1d6 + 1 godzinach.',
+  );
+  await library.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+  await forge.getByLabel('Wzorzec z katalogu').selectOption('sword-sharpness');
+  await expect(forge.getByLabel('Dodatkowy półmrok (stopy)')).toHaveValue('10');
+  await forge.getByLabel('Jasne światło (stopy)').fill('25');
+  await forge.getByLabel('Nazwa broni').fill('Miecz latarnika');
+  await forge.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+  await expect(library.locator('.library-browser>aside')).toContainText('Miecz latarnika');
+  console.log('EXE zapisał miecz ze światłem 25 + 10 stóp.');
+  await library.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+  await forge.getByLabel('Wzorzec z katalogu').selectOption('staff-of-the-magi');
+  await expect(forge.getByLabel('Zdolność 19', { exact: true })).toHaveValue(
+    'protection-from-evil-and-good',
+  );
+  await forge.getByLabel('Ładunki za użycie').fill('4');
+  await forge.getByLabel('Nazwa broni').fill('Kostur dziewiętnastu mocy');
+  await forge.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+  await expect(library.locator('.library-browser>aside')).toContainText(
+    'Kostur dziewiętnastu mocy',
+  );
+  console.log('EXE zapisał kostur z 19 mocami i zmienionym kosztem użycia.');
+  await library.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+  await forge.getByLabel('Wzorzec z katalogu').selectOption('giant-slayer');
+  await forge.getByLabel('Typy celu lub tagi').fill('dragon, giant');
+  await forge.getByLabel('ST obrony', { exact: true }).fill('18');
+  await forge.getByRole('button', { name: '+ Reguła', exact: true }).click();
+  await forge.getByRole('combobox', { name: 'Wyzwalacz', exact: true }).selectOption('spend');
+  await forge.getByLabel('Ładunki broni').fill('6');
+  await forge.getByLabel('Odnowa o świcie').fill('1d4');
+  await forge.getByLabel('Nazwa broni').fill('Łamacz olbrzymów');
+  await forge.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+  await expect(library.locator('.library-browser>aside')).toContainText('Łamacz olbrzymów');
+  console.log('EXE zapisał broń z obroną ST 18 i drugą regułą wydającą ładunki.');
+  await library.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+  await forge.getByLabel('Wzorzec z katalogu').selectOption('broom-flying');
+  await forge.getByLabel('Lot (stopy)', { exact: true }).fill('70');
+  await forge.getByRole('button', { name: 'Udźwig i lina', exact: true }).click();
+  await forge.getByLabel('Udźwig (lb)').fill('550');
+  await forge.getByLabel('Nazwa przedmiotu', { exact: true }).fill('Miotła zwiadowcy');
+  await forge.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+  await expect(library.locator('.library-browser>aside')).toContainText('Miotła zwiadowcy');
+  console.log('EXE zapisał miotłę z lotem 70 stóp i udźwigiem 550 lb.');
+  await library.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+  await forge.getByLabel('Wzorzec z katalogu').selectOption('arrow-catcher');
+  await forge.getByLabel('KP przeciw dystansowym').fill('4');
+  await forge.getByRole('button', { name: 'Reakcje', exact: true }).click();
+  await forge.getByLabel('Zasięg reakcji (stopy)').fill('15');
+  await forge.getByLabel('Nazwa przedmiotu', { exact: true }).fill('Tarcza strażnika');
+  await forge.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+  await expect(library.locator('.library-browser>aside')).toContainText('Tarcza strażnika');
+  console.log('EXE zapisał tarczę z premią +4 KP i przechwyceniem z 15 stóp.');
+  await library.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+  await forge.getByLabel('Wzorzec z katalogu').selectOption('valhalla-silver');
+  await forge.getByLabel('Odnowa po dniach').fill('4');
+  await forge.getByLabel('Nazwa przedmiotu', { exact: true }).fill('Róg tylnej straży');
+  await forge.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+  await expect(library.locator('.library-browser>aside')).toContainText('Róg tylnej straży');
+  console.log('EXE zapisał róg z odnową po 4 dniach.');
+  for (const [tab, title, name] of [
+    ['Rasy', 'Kuźnia ras', 'Płomyk'],
+    ['Klasy i rozwój', 'Kuźnia klas i podklas', 'Wulkan'],
+  ]) {
+    await library.getByRole('button', { name: tab, exact: true }).click();
+    await library.getByRole('button', { name: title, exact: true }).click();
+    const lf = library.getByRole('dialog', { name: title });
+    if (name === 'Wulkan') await lf.getByRole('button', { name: 'Podklasa', exact: true }).click();
+    await lf.getByLabel('Nazwa wzorca').fill(name);
+    if (name === 'Wulkan') {
+      await lf.getByRole('button', { name: 'Moc specjalna', exact: true }).click();
+      await lf.locator('select').filter({ hasText: 'Radiance of the Dawn' }).selectOption('dawn');
+      await lf.getByLabel('Liczba kości').fill('4');
+      await lf.getByLabel('Zasięg w stopach').fill('45');
+      await expect(lf.locator('main')).toContainText('4k10 · 45');
+      console.log('EXE · bloczek domeny · 4k10 · 45 stóp');
+      await lf.getByRole('button', { name: 'Moc specjalna', exact: true }).click();
+      await lf.locator('select').filter({ hasText: 'Projected Ward' }).selectOption('projectWard');
+      await lf.getByLabel('Zasięg w stopach').fill('20');
+      await expect(lf.locator('main')).toContainText('Projected Ward · 20');
+      await expect(lf.locator('main')).toContainText('4k10 · 45');
+      console.log('EXE · połączenie mocy domeny i szkoły · Projected Ward 20 stóp');
+      for (const [key, dice] of [
+        ['bend', '2k4'],
+        ['hell', '2k10'],
+        ['cutWords', '2k6'],
+        ['moonShift', '2k8'],
+        ['colossus', '2k12'],
+        ['palm', '2k6'],
+      ]) {
+        await lf.getByRole('button', { name: 'Moc specjalna', exact: true }).click();
+        await lf.locator('select').filter({ hasText: 'Bend Luck' }).selectOption(key);
+        await lf.getByLabel('Liczba kości').fill('2');
+        if (key === 'cutWords' || key === 'palm')
+          await lf.getByRole('combobox', { name: 'Kość', exact: true }).selectOption('6');
+        if (key === 'colossus')
+          await lf.getByRole('combobox', { name: 'Kość', exact: true }).selectOption('12');
+        await expect(lf.locator('main')).toContainText(dice);
+        console.log('EXE · wariant mocy ' + key + ' · ' + dice);
+      }
+    }
+    await lf.getByRole('button', { name: 'Odporność', exact: true }).click();
+    await lf.getByRole('button', { name: 'Dodaj do kompendium', exact: true }).click();
+    await expect(lf).toHaveCount(0);
+    console.log('EXE zapisał wzorzec ' + name);
+  }
+  await library.getByRole('button', { name: 'Drugi ekran' }).click({ timeout: 8000 });
+  await expect.poll(() => first.context.pages().some((p) => p.url().includes('pair='))).toBe(true);
+  const panel = first.context.pages().find((p) => p.url().includes('pair='));
+  await panel.getByRole('button', { name: /Rozmieść jednego/ }).click({ timeout: 15000 });
+  await expect(library.locator('.placement-banner')).toBeVisible();
+  console.log('EXE · wybór potwora w osobnym oknie dotarł na mapę.');
+  await panel.close();
   await first.page.evaluate(() => window.przystanDesktop.back(true));
   await first.page.getByLabel('Zaproszenie do stołu', { exact: true }).fill('not a link');
   await first.page.getByRole('button', { name: 'Dołącz do stołu', exact: true }).click();

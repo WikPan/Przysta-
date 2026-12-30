@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
 import type { Campaign, Identity } from '../shared/model.js';
 import { annotationCommandSchema, type MapPing } from '../shared/table-tools.js';
-import { fogReveals } from '../shared/encounter-schema.js';
+import { playerSees } from './vision.js';
 import { RuleError } from './errors.js';
 export function annotationCommand(
   state: Campaign,
@@ -16,7 +16,7 @@ export function annotationCommand(
     if (
       !input.point ||
       !inside(input.point) ||
-      (person.role !== 'dm' && !fogReveals(state.scene, input.point))
+      (person.role !== 'dm' && !playerSees(state, person.id, input.point))
     )
       throw new RuleError('Wskaż widoczne miejsce mapy.');
     return {

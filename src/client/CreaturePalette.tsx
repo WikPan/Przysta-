@@ -1,3 +1,4 @@
+import { startCreatureDrag } from './companion';
 import { useState } from 'react';
 import { X, MousePointer2, Copy, PawPrint } from 'lucide-react';
 import { creatureCatalog } from '../shared/creature-catalog';
@@ -65,7 +66,7 @@ export function CreaturePalette({
             key={e.id}
             draggable
             onDragStart={(event) => {
-              event.dataTransfer.setData('application/x-przystan-creature', JSON.stringify(e));
+              startCreatureDrag(event.dataTransfer, e);
               event.dataTransfer.effectAllowed = 'copy';
             }}
             onClick={() => place(e, repeat)}

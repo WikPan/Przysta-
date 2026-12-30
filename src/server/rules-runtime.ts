@@ -1,3 +1,5 @@
+import { domainPower } from '../shared/domain-powers.js';
+import { wards } from '../shared/ward-rules.js';
 import { randomUUID } from 'node:crypto';
 import type { Campaign, ChatEntry } from '../shared/model.js';
 import type { Character } from '../shared/characters.js';
@@ -55,7 +57,17 @@ export function rollReview(
     checkId,
   };
 }
-export function damageAdjustment(c: Character, amount: number, type: string, magical = false) {
+export function damageAdjustment(
+  c: Character,
+  amount: number,
+  type: string,
+  magical = false,
+  ignoreResistance = false,
+  sourceResistance = false,
+  extraVulnerable = false,
+) {
+  if (!magical && wards(c, 'impervious').some((i) => i.protection?.rounds))
+    return { amount: 0, reason: 'Niewrażliwość niemagiczna' };
   const key = damageKey(type),
     features = effectiveFeatures(c),
     sources: string[] = [];
@@ -73,15 +85,37 @@ export function damageAdjustment(c: Character, amount: number, type: string, mag
     ),
     vulnerable = features.find((f) => f.damageVulnerabilities?.includes(key as never));
   if (
-    resistant ||
-    (c.rage.active && ['bludgeoning', 'piercing', 'slashing', 'physical'].includes(key))
+    !ignoreResistance &&
+    (sourceResistance ||
+      (c.arcana.stone !== undefined && c.arcana.stone === key) ||
+      resistant ||
+      (!magical &&
+        c.modifiers.some(
+          (m) =>
+            m.id === 'effect:wind-walk' ||
+            m.id === 'effect:gas' ||
+            (m.id === 'effect:stoneskin' && ['bludgeoning', 'piercing', 'slashing'].includes(key)),
+        )) ||
+      (c.rage.active &&
+        key !== 'psychic' &&
+        !!key &&
+        domainPower(c, 'totem') &&
+        c.domainTargets.totem === 'Niedźwiedź') ||
+      (c.rage.active && ['bludgeoning', 'piercing', 'slashing', 'physical'].includes(key)))
   ) {
     amount = Math.floor(amount / 2);
-    sources.push(resistant?.name ?? 'Rage');
+    sources.push(
+      resistant?.name ??
+        (sourceResistance
+          ? 'Odporność na źródło obrażeń'
+          : c.rage.active
+            ? 'Rage'
+            : 'Postać gazowa / wiatr'),
+    );
   }
-  if (vulnerable) {
+  if (vulnerable || extraVulnerable) {
     amount *= 2;
-    sources.push(`Podatność · ${vulnerable.name}`);
+    sources.push(`Podatność · ${vulnerable?.name ?? 'Wild Magic'}`);
   }
   return { amount, reason: sources.join(' · ') };
 }

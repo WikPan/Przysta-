@@ -1,9 +1,13 @@
+import { openPanel } from './companion';
+import { usesBlastInvocations } from '../shared/characters';
+import { LightControls } from './LightControls';
+import { Injuries } from './Injuries';
 import { abilityScore } from '../shared/character-extras.js';
 import { weaponAbility } from '../shared/characters';
 import { situationalChecks } from '../shared/character-extras';
 import { polearmBonusEligible } from '../shared/polearm';
 import { ExperienceProgress } from './ExperiencePanel';
-import { storedItemSpell } from '../shared/magic-items';
+import { itemSpell, storedItemSpell } from '../shared/magic-items';
 import { DamageBadge } from './DamageBadge';
 import { HoverCard } from './Inspect';
 import { SpellPreview } from './SpellPreview';
@@ -204,7 +208,8 @@ export function CharacterWorkspace({
         metamagic: kind === 'spell' && !ritual ? bookMeta : 'none',
         polearmBonus,
         maneuver: kind === 'weapon' ? bookManeuver : 'none',
-        repelAll: kind === 'spell' && key === 'eldritch-blast' && repelling,
+        repelAll:
+          kind === 'spell' && usesBlastInvocations(c.spells.find((x) => x.id === key)) && repelling,
       });
       return;
     }
@@ -579,22 +584,9 @@ export function CharacterWorkspace({
           {c && !detached && (
             <button
               className="button secondary"
-              onClick={() => {
-                const url = new URL(location.href);
-                url.search = '';
-                url.searchParams.set('detached', '1');
-                url.searchParams.set('character', c.id);
-                url.searchParams.set('view', tab);
-                const opened = window.open(
-                  url.toString(),
-                  `przystan-sheet-${session.snapshot!.me.id}-${c.id}`,
-                  'popup,width=1060,height=860',
-                );
-                if (!opened)
-                  notify(
-                    'Przeglądarka zablokowała okno. Zezwól na wyskakujące okna dla Przystani.',
-                  );
-              }}
+              disabled={editing || creating || !online}
+              title="Otwórz kartę na drugim ekranie i wróć do mapy"
+              onClick={() => openPanel(tab, c.id, session.credential, notify, back)}
             >
               Oddziel okno ↗
             </button>
@@ -677,6 +669,7 @@ export function CharacterWorkspace({
       </header>
       {builder && (
         <CharacterBuilder
+          compendium={session.snapshot!.compendium}
           mode={builder}
           initial={builder === 'build' ? undefined : c}
           settings={session.snapshot!.settings}
@@ -1118,6 +1111,24 @@ export function CharacterWorkspace({
                       </div>
                     </section>
                   </div>
+                  <LightControls session={session} c={c} notify={notify} />
+                  <Injuries
+                    key={c.id}
+                    c={c}
+                    dm={session.snapshot!.me.role === 'dm' && !session.snapshot!.personalLibrary}
+                    busy={busy}
+                    change={async (name, targetId) =>
+                      (
+                        await send('character:manage', {
+                          kind: 'injury',
+                          characterId: c.id,
+                          revision: c.revision,
+                          name,
+                          targetId,
+                        })
+                      ).ok
+                    }
+                  />
                   <div className="ability-grid">
                     {abilities.map((key) => (
                       <button
@@ -1282,12 +1293,14 @@ export function CharacterWorkspace({
                           slotSource,
                         })
                       }
-                      onUse={(itemId) =>
+                      onUse={(itemId, targetId, choice) =>
                         void session
                           .request('character:action', {
                             requestId: createId(),
                             characterId: c.id,
                             kind: 'item',
+                            targetIds: targetId ? [targetId] : [],
+                            powerChoice: choice ?? '',
                             key: itemId,
                             mode: 'normal',
                             combatRevision: session.snapshot!.combat.active
@@ -1308,6 +1321,10 @@ export function CharacterWorkspace({
                               c.inventory.find((i) => i.id === itemId),
                               spellId,
                             )?.slotLevel ??
+                            itemSpell(
+                              c.inventory.find((i) => i.id === itemId),
+                              spellId,
+                            )?.level ??
                             spellLibrary.find((s) => s.id === spellId)?.level ??
                             1,
                         })

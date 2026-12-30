@@ -1,3 +1,4 @@
+import { domainPower } from '../shared/domain-powers.js';
 import { randomUUID } from 'node:crypto';
 import { familiarForms } from '../shared/familiars.js';
 import { blankCharacter } from '../shared/characters.js';
@@ -53,7 +54,7 @@ export function createFamiliar(
     wis: form.wis,
     cha: form.cha,
   };
-  c.hp = { current: form.hp, max: form.hp, temp: 0 };
+  c.hp = { current: form.hp, max: form.hp, temp: domainPower(owner, 'durable') ? 30 : 0 };
   c.lifeState = 'alive';
   c.armor = { base: form.ac, addDex: false, dexCap: null, shield: 0, bonus: 0, label: form.name };
   c.speed = Math.max(

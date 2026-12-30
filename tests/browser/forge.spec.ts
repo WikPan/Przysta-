@@ -496,3 +496,371 @@ test('configure darkvision and a dawn event outside a campaign', async ({ page }
     await host.close();
   }
 });
+
+test('configure both healing modes and save custom regeneration', async ({ page }) => {
+  await mkdir('.test-data', { recursive: true });
+  const directory = await mkdtemp(path.resolve('.test-data', 'forge-regen-'));
+  const host = await createApp({ directory });
+  try {
+    await page.setViewportSize({ width: 1420, height: 940 });
+    await page.goto(
+      (await host.app.listen({ host: '127.0.0.1', port: 0 })) + '/?view=library&kind=item',
+    );
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('Kuźnia przedmiotów').click();
+    const forge = page.getByRole('dialog', { name: 'Kuźnia przedmiotów' });
+    await forge.getByLabel('Wzorzec z katalogu').selectOption('ioun-regeneration');
+    await expect(forge.getByLabel('Wartość regeneracji')).toHaveValue('15');
+    await expect(forge.getByLabel('Kość regeneracji')).toHaveValue('0');
+    await forge.getByLabel('Wzorzec z katalogu').selectOption('ring-regeneration');
+    await expect(forge.getByLabel('Kość regeneracji')).toHaveValue('6');
+    await expect(forge.getByLabel('Kość odrastania')).toHaveValue('6');
+    await expect(forge.getByLabel('Jednostka odrastania')).toHaveValue('days');
+    await forge.getByLabel('Wzorzec z katalogu').selectOption('flame-tongue');
+    await expect(forge.getByLabel('Włączanie światła')).toHaveValue('bonus');
+    await expect(forge.getByLabel('Jasne światło (stopy)')).toHaveValue('40');
+    await forge.getByLabel('Wzorzec z katalogu').selectOption('sword-sharpness');
+    await expect(forge.getByLabel('Dodatkowy półmrok (stopy)')).toHaveValue('10');
+    await forge.getByText('Efekty po trafieniu', { exact: false }).first().click();
+    await expect(forge.getByLabel(/Naturalne 20 · bez/)).toBeChecked();
+    await expect(forge.getByLabel('Odcięcie części ciała')).toBeChecked();
+    await button('Amulet').click();
+    await button('Regeneracja HP').click();
+    await button('Odrastanie').click();
+    await forge.getByLabel('Kość odrastania').selectOption('0');
+    await forge.getByLabel('Stały czas odrastania').fill('12');
+    await forge.getByLabel('Jednostka odrastania').selectOption('hours');
+    await forge.getByLabel('Wartość regeneracji').fill('2');
+    await forge.getByLabel('Kość regeneracji').selectOption('4');
+    await forge.getByLabel('Odstęp w minutach').fill('15');
+    await forge.getByLabel('Nazwa przedmiotu', { exact: true }).fill('Amulet odnowy');
+    await forge.screenshot({ path: 'artifacts/forge-regen.png' });
+    await button('Dodaj przedmiot do kompendium').click();
+    await expect(forge).toHaveCount(0);
+    expect(
+      host.engine.state.compendium.find((e) => e.name === 'Amulet odnowy')?.data,
+    ).toMatchObject({
+      features: [
+        { regeneration: { amount: 2, sides: 4, minutes: 15 } },
+        { regrowth: { unit: 'hours', sides: 0, bonus: 12 } },
+      ],
+    });
+  } finally {
+    await host.close();
+  }
+});
+
+test('track an injury with the equipped ring and edit its name', async ({ page }) => {
+  await mkdir('.test-data', { recursive: true });
+  const directory = await mkdtemp(path.resolve('.test-data', 'injury-'));
+  const data = await buildDemo(directory, true);
+  const borin = data.characters.find((c) => c.id === 'borin')!;
+  borin.inventory.push({
+    ...itemCatalog.find((e) => e.item.id === 'ring-regeneration')!.item,
+    equipped: true,
+    attuned: true,
+    location: 'equipment',
+  });
+  await writeFile(path.join(directory, 'campaign.json'), JSON.stringify(data));
+  const host = await createApp({ directory });
+  try {
+    await page.goto(await host.app.listen({ host: '127.0.0.1', port: 0 }));
+    await page.getByRole('button', { name: 'Karta postaci', exact: true }).first().click();
+    await page.getByLabel('Wybierz postać', { exact: true }).selectOption('borin');
+    const panel = page.locator('.injury-panel');
+    await panel.locator('summary').click();
+    await panel.getByLabel('Utracona część ciała').fill('Dłoń');
+    await panel.getByText('Dodaj uraz').click();
+    await expect(panel).toContainText('pozostało');
+    await panel.getByLabel('Nazwa urazu').fill('Lewa dłoń');
+    await panel.getByText('Zmień nazwę').click();
+    await expect(panel.locator('b')).toHaveText('Lewa dłoń');
+    await panel.screenshot({ path: 'artifacts/injury.png' });
+    await panel.getByText('Usuń uraz').click();
+    await expect(panel.locator('b')).toHaveCount(0);
+  } finally {
+    await host.close();
+  }
+});
+
+test('item light switches on the sheet and a custom light saves in the forge', async ({ page }) => {
+  await mkdir('.test-data', { recursive: true });
+  const directory = await mkdtemp(path.resolve('.test-data', 'light-'));
+  const data = await buildDemo(directory, true);
+  const borin = data.characters.find((c) => c.id === 'borin')!;
+  borin.inventory.push({
+    ...itemCatalog.find((e) => e.item.id === 'sword-sharpness')!.item,
+    equipped: true,
+    attuned: true,
+    location: 'equipment',
+  });
+  await writeFile(path.join(directory, 'campaign.json'), JSON.stringify(data));
+  const host = await createApp({ directory });
+  try {
+    const url = await host.app.listen({ host: '127.0.0.1', port: 0 });
+    await page.goto(url);
+    await page.getByRole('button', { name: 'Karta postaci', exact: true }).first().click();
+    await page.getByLabel('Wybierz postać', { exact: true }).selectOption('borin');
+    const toggle = page.locator('.item-light').filter({ hasText: 'Sword of Sharpness' }).last();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await page.setViewportSize({ width: 1550, height: 1000 });
+    await page.goto(url + '/?view=library&kind=item');
+    await page.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+    const forge = page.getByRole('dialog', { name: 'Kuźnia przedmiotów' });
+    await forge.getByLabel('Szukaj · Broń').fill('miecz');
+    await forge.getByRole('button', { name: 'Miecz dwuręczny', exact: true }).click();
+    await forge.getByRole('button', { name: 'Kość', exact: true }).click();
+    await forge.getByRole('button', { name: 'Światło', exact: true }).click();
+    await forge.getByLabel('Jasne światło (stopy)').fill('30');
+    await forge.getByLabel('Dodatkowy półmrok (stopy)').fill('5');
+    await forge.getByLabel('Włączanie światła').selectOption('always');
+    await forge.getByLabel('Nazwa broni').fill('Miecz światła');
+    await forge.screenshot({ path: 'artifacts/forge-light.png' });
+    await forge.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+    await expect(forge).toHaveCount(0);
+    expect(
+      host.engine.state.compendium.find((e) => e.name === 'Miecz światła')?.data,
+    ).toMatchObject({ features: [{ light: { bright: 30, dim: 5, cost: 'always' } }] });
+  } finally {
+    await host.close();
+  }
+});
+
+test('charged catalog keeps large shared pools and editable activation settings', async ({
+  page,
+}) => {
+  await mkdir('.test-data', { recursive: true });
+  const directory = await mkdtemp(path.resolve('.test-data', 'charged-'));
+  const host = await createApp({ directory });
+  try {
+    await page.goto(
+      (await host.app.listen({ host: '127.0.0.1', port: 0 })) + '/?view=library&kind=item',
+    );
+    await page.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+    const forge = page.getByRole('dialog', { name: 'Kuźnia przedmiotów' });
+    await forge.getByLabel('Wzorzec z katalogu').selectOption('staff-of-the-magi');
+    await expect(forge.getByLabel('Zdolność 19', { exact: true })).toHaveValue(
+      'protection-from-evil-and-good',
+    );
+    await expect(forge.getByLabel('Ładunki za użycie')).toHaveValue('7');
+    await forge.getByLabel('Ładunki za użycie').fill('4');
+    await forge.getByLabel('Czas w rundach').fill('42');
+    await forge.getByLabel('Ład. / krąg').fill('2');
+    await forge.getByRole('combobox', { name: 'Aktywacja' }).selectOption('bonus');
+    await forge.getByLabel('Nazwa broni').fill('Kostur testowy');
+    await forge.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+    await expect(forge).toHaveCount(0);
+    const data = host.engine.state.compendium.find((e) => e.name === 'Kostur testowy')?.data;
+    expect(data).toMatchObject({
+      charges: { max: 50 },
+      forge: { action: 'bonus', rounds: 42 },
+      features: expect.arrayContaining([
+        expect.objectContaining({ absorption: { rate: 2, overflow: 'burst' } }),
+        expect.objectContaining({ burst: expect.objectContaining({ dc: 17, radius: 30 }) }),
+      ]),
+      chargeCasting: { baseCost: 4 },
+    });
+    expect((data as { extraPowers: unknown[] }).extraPowers).toHaveLength(18);
+  } finally {
+    await host.close();
+  }
+});
+
+test('mix a potion with two effects and save the dice and targeting', async ({ page }) => {
+  const directory = await mkdtemp(path.resolve('.test-data', 'mix-'));
+  const host = await createApp({ directory });
+  try {
+    await page.goto(
+      (await host.app.listen({ host: '127.0.0.1', port: 0 })) + '/?view=library&kind=item',
+    );
+    await page.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+    const forge = page.getByRole('dialog', { name: 'Kuźnia przedmiotów' });
+    await forge.getByLabel('Wzorzec z katalogu').selectOption('potion-heroism');
+    await forge.getByLabel('Odbiorca').selectOption('area');
+    await forge.getByLabel('Promień w stopach').fill('20');
+    await forge.getByLabel('Składnik 1').selectOption('healing');
+    await forge.getByLabel('Kości', { exact: true }).fill('2d6+3');
+    await forge.getByRole('button', { name: /2 · Tymczasowe HP/ }).click();
+    await forge.getByLabel('Wartość', { exact: true }).fill('8');
+    await forge.getByLabel('Nazwa przedmiotu', { exact: true }).fill('Pył testowy');
+    await forge.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+    await expect(forge).toHaveCount(0);
+    expect(host.engine.state.compendium.find((e) => e.name === 'Pył testowy')?.data).toMatchObject({
+      consumable: {
+        kind: 'mix',
+        mix: {
+          mode: 'area',
+          radius: 20,
+          parts: [
+            { kind: 'healing', dice: '2d6+3' },
+            { kind: 'temp', value: 8 },
+          ],
+        },
+      },
+    });
+  } finally {
+    await host.close();
+  }
+});
+
+test('configure a conditional weapon save and shared strike pool', async ({ page }) => {
+  await mkdir('.test-data', { recursive: true });
+  const directory = await mkdtemp(path.resolve('.test-data', 'strike-'));
+  const host = await createApp({ directory });
+  try {
+    await page.goto(
+      (await host.app.listen({ host: '127.0.0.1', port: 0 })) + '/?view=library&kind=item',
+    );
+    await page.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+    const f = page.getByRole('dialog', { name: 'Kuźnia przedmiotów' });
+    await f.getByLabel('Wzorzec z katalogu').selectOption('giant-slayer');
+    await f.getByLabel('Typy celu lub tagi').fill('dragon, giant');
+    await f.getByLabel('ST obrony', { exact: true }).fill('18');
+    await f.getByRole('button', { name: '+ Reguła', exact: true }).click();
+    await f.getByRole('combobox', { name: 'Wyzwalacz', exact: true }).selectOption('spend');
+    await f.getByLabel('Ładunki broni').fill('6');
+    await f.getByLabel('Odnowa o świcie').fill('1d4');
+    await f.getByLabel('Nazwa broni').fill('Łamacz');
+    await f.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+    await expect(f).toHaveCount(0);
+    expect(host.engine.state.compendium.find((e) => e.name === 'Łamacz')?.data).toMatchObject({
+      arsenal: {
+        max: 6,
+        recovery: '1d4',
+        rules: [{ targets: 'dragon, giant', dc: 18, status: 'prone' }, { trigger: 'spend' }],
+      },
+    });
+  } finally {
+    await host.close();
+  }
+});
+
+test('travel block saves a custom flying speed, load and environment', async ({ page }) => {
+  const directory = await mkdtemp(path.resolve('.test-data', 'mobility-'));
+  const host = await createApp({ directory });
+  try {
+    await page.goto(
+      (await host.app.listen({ host: '127.0.0.1', port: 0 })) + '/?view=library&kind=item',
+    );
+    await page.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+    const f = page.getByRole('dialog', { name: 'Kuźnia przedmiotów' });
+    await f.getByLabel('Wzorzec z katalogu').selectOption('broom-flying');
+    await f.getByLabel('Lot (stopy)', { exact: true }).fill('70');
+    await f.getByRole('button', { name: 'Udźwig i lina', exact: true }).click();
+    await f.getByLabel('Udźwig (lb)').fill('550');
+    await f.getByRole('button', { name: 'Otoczenie', exact: true }).click();
+    await f.getByRole('button', { name: 'Oddech wszędzie' }).click();
+    await f.getByLabel('Nazwa przedmiotu', { exact: true }).fill('Podniebna manta');
+    await f.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+    await expect(f).toHaveCount(0);
+    expect(
+      host.engine.state.compendium.find((e) => e.name === 'Podniebna manta')?.data,
+    ).toMatchObject({ travel: { fly: 70, limit: 550, flags: ['allAir'] } });
+  } finally {
+    await host.close();
+  }
+});
+test('travel block activates equipped cloak on sheet', async ({ page }) => {
+  const directory = await mkdtemp(path.resolve('.test-data', 'gear-mobility-'));
+  const data = await buildDemo(directory, true);
+  const c = data.characters.find((x) => x.id === 'borin')!;
+  c.inventory.push({
+    ...itemCatalog.find((e) => e.item.id === 'cloak-manta')!.item,
+    equipped: true,
+    location: 'equipment',
+  });
+  await writeFile(path.join(directory, 'campaign.json'), JSON.stringify(data));
+  const host = await createApp({ directory });
+  try {
+    await page.goto(await host.app.listen({ host: '127.0.0.1', port: 0 }));
+    await page.getByRole('button', { name: 'Karta postaci', exact: true }).first().click();
+    await page.getByLabel('Wybierz postać', { exact: true }).selectOption('borin');
+    await page.locator('summary').filter({ hasText: 'Ruch i otoczenie' }).first().click();
+    await page.getByLabel('Rodzaj podłoża').first().selectOption('water');
+    await page
+      .getByRole('button', { name: /Włącz · Płaszcz manty/ })
+      .first()
+      .click();
+    await expect(
+      page.locator('summary').filter({ hasText: 'Ruch i otoczenie' }).first(),
+    ).toContainText('Woda · 60 stóp');
+  } finally {
+    await host.close();
+  }
+});
+
+test('ward block saves a custom reaction range and conditional armor class', async ({ page }) => {
+  const directory = await mkdtemp(path.resolve('.test-data', 'ward-'));
+  const host = await createApp({ directory });
+  try {
+    await page.goto(
+      (await host.app.listen({ host: '127.0.0.1', port: 0 })) + '/?view=library&kind=item',
+    );
+    await page.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+    const f = page.getByRole('dialog', { name: 'Kuźnia przedmiotów' });
+    await f.getByLabel('Wzorzec z katalogu').selectOption('arrow-catcher');
+    await f.getByLabel('KP przeciw dystansowym').fill('4');
+    await f.getByRole('button', { name: 'Reakcje', exact: true }).click();
+    await f.getByLabel('Zasięg reakcji (stopy)').fill('15');
+    await f.getByLabel('Nazwa przedmiotu', { exact: true }).fill('Tarcza strażnika');
+    await f.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+    await expect(f).toHaveCount(0);
+    expect(
+      host.engine.state.compendium.find((e) => e.name === 'Tarcza strażnika')?.data,
+    ).toMatchObject({ ward: { radius: 15, ranged: 4, flags: ['intercept'] } });
+  } finally {
+    await host.close();
+  }
+});
+test('ward block activates equipped invulnerability armor on sheet', async ({ page }) => {
+  const directory = await mkdtemp(path.resolve('.test-data', 'armor-'));
+  const data = await buildDemo(directory, true);
+  const c = data.characters.find((x) => x.id === 'borin')!;
+  c.inventory.push({
+    ...itemCatalog.find((e) => e.item.id === 'invulnerable')!.item,
+    equipped: true,
+    attuned: true,
+    location: 'equipment',
+  });
+  await writeFile(path.join(directory, 'campaign.json'), JSON.stringify(data));
+  const host = await createApp({ directory });
+  try {
+    await page.goto(await host.app.listen({ host: '127.0.0.1', port: 0 }));
+    await page.getByRole('button', { name: 'Karta postaci', exact: true }).first().click();
+    await page.getByLabel('Wybierz postać', { exact: true }).selectOption('borin');
+    await page.locator('summary').filter({ hasText: 'Ochrona i reakcje' }).first().click();
+    await page.getByRole('button', { name: 'Aktywuj · akcja', exact: true }).first().click();
+    await expect(
+      page.locator('.dose-use small').filter({ hasText: 'Niewrażliwość niemagiczna' }).first(),
+    ).toContainText('0/1 ład. · 100 rund');
+  } finally {
+    await host.close();
+  }
+});
+
+test('calling block saves a custom group size and cooldown', async ({ page }) => {
+  const directory = await mkdtemp(path.resolve('.test-data', 'ward-'));
+  const host = await createApp({ directory });
+  try {
+    await page.goto(
+      (await host.app.listen({ host: '127.0.0.1', port: 0 })) + '/?view=library&kind=item',
+    );
+    await page.getByRole('button', { name: 'Kuźnia przedmiotów', exact: true }).click();
+    const f = page.getByRole('dialog', { name: 'Kuźnia przedmiotów' });
+    await f.getByLabel('Wzorzec z katalogu').selectOption('valhalla-silver');
+    await f.getByLabel('Odnowa po dniach').fill('4');
+    await f.getByLabel('Dodatkowe kości liczby').fill('3');
+    await f.getByRole('combobox', { name: 'Kość liczby', exact: true }).selectOption('6');
+    await f.getByLabel('Nazwa przedmiotu', { exact: true }).fill('Róg straży');
+    await f.getByRole('button', { name: 'Dodaj przedmiot do kompendium' }).click();
+    await expect(f).toHaveCount(0);
+    expect(host.engine.state.compendium.find((e) => e.name === 'Róg straży')?.data).toMatchObject({
+      calling: { bond: { days: 4, dice: 3, sides: '6' } },
+    });
+  } finally {
+    await host.close();
+  }
+});

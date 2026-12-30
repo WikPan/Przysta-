@@ -1,3 +1,5 @@
+import { itemLit } from '../shared/item-light.js';
+import { losePart } from './injuries.js';
 import type { Campaign, ChatEntry } from '../shared/model.js';
 import type { Character } from '../shared/characters.js';
 import { characterTags, itemActive } from '../shared/character-extras.js';
@@ -14,6 +16,7 @@ export function applyItemRules(
   action: NonNullable<ChatEntry['action']>,
   target: Character,
   die: (sides: number) => number,
+  natural?: number,
 ) {
   if (
     action.resolution !== 'attack' ||
@@ -33,8 +36,16 @@ export function applyItemRules(
       const key = itemUseKey(item.id, rule);
       if (
         !rule.enabled ||
-        (item.category==='weapon' && item.forge && rule.trigger === 'weapon' && item.id !== action.sourceId) ||
+        (rule.creaturesOnly && target.creatureType === 'object') ||
+        (rule.whileLit &&
+          (!itemLit(owner, item) || (item.category === 'weapon' && action.sourceId !== item.id))) ||
+        (item.category === 'weapon' &&
+          (item.forge || item.magicItemId) &&
+          rule.trigger === 'weapon' &&
+          item.id !== action.sourceId) ||
         rule.trigger !== action.sourceType ||
+        (rule.natural20 && natural !== 20) ||
+        (rule.natural20 && item.category === 'weapon' && action.sourceId !== item.id) ||
         (rule.criticalOnly && !action.critical) ||
         (rule.frequency === 'own' && (!actor || state.combat.currentId !== owner.id)) ||
         (rule.frequency !== 'always' && actor?.usedItemRules?.includes(key)) ||
@@ -45,7 +56,7 @@ export function applyItemRules(
         continue;
       const damaging = rule.effect === 'damage',
         sides = Number(rule.sides),
-        count = rule.count * (damaging && action.critical ? 2 : 1);
+        count = rule.count * (damaging && action.critical && !rule.natural20 ? 2 : 1);
       const dice = Array.from({ length: count }, () => die(sides)),
         result = dice.reduce((a, b) => a + b, rule.bonus);
       const label = item.name + ' · ' + (damaging ? damageNames[rule.type] : 'tymczasowe HP');
@@ -54,8 +65,24 @@ export function applyItemRules(
         action.damageByType.push({ type: rule.type, amount: result });
         action.damageTotal = (action.damageTotal ?? 0) + result;
       } else {
-        owner.hp.temp = Math.max(owner.hp.temp, result);
+        if (result > owner.hp.temp) {
+          delete owner.hp.tempSource;
+          owner.hp.temp = result;
+        }
         owner.revision++;
+      }
+      if (rule.severAt) {
+        const check = die(20);
+        combatLog(
+          state,
+          item.name + ' · odcięcie · 1d20 = ' + check + ' (próg ' + rule.severAt + ')',
+          [owner.id, target.id],
+        );
+        if (check >= rule.severAt) {
+          if ((target.injuries?.length ?? 0) < 32)
+            losePart(state, target, 'Część ciała do wskazania przez MG', die);
+          else combatLog(state, 'Limit urazów · MG rozlicza odcięcie ręcznie.', [target.id]);
+        }
       }
       if (actor && rule.frequency !== 'always') (actor.usedItemRules ??= []).push(key);
       combatLog(

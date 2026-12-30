@@ -1,3 +1,7 @@
+import { side } from './attitudes.js';
+import { viewerScene, playerSees } from './vision.js';
+import { defensiveAura, wards } from '../shared/ward-rules.js';
+import { lightRadii } from '../shared/item-light.js';
 import { magicStoreSchema } from '../shared/magic-items.js';
 import { storeSpell } from './magic-items.js';
 import { SESSION_PROTOCOL } from '../shared/connection-diagnostics.js';
@@ -12,7 +16,8 @@ import { annotationCommand } from './annotations.js';
 import { shopCommand } from './shop.js';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
-import { Server } from 'socket.io';
+import { Server, type Socket } from 'socket.io';
+import { difference, signatures, type Basis } from './snapshot-stream.js';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -36,7 +41,7 @@ import { spendMovement } from './combat-rules.js';
 import { CampaignEngine, RuleError } from './campaign.js';
 import { canControl, tokenSchema } from '../shared/model.js';
 import { openStorage } from './storage.js';
-import { combatCommand, combatCommandSchema } from './combat-actions.js';
+import { combatCommandSchema } from './combat-actions.js';
 import { manageSchema } from './character-management.js';
 import { controlRoll, reviewCommandSchema } from './roll-control.js';
 import {
@@ -44,6 +49,7 @@ import {
   actionDecision,
   decisionSchema,
   resumeAutomatic,
+  submitCombat,
   submitManaged,
   submitFamiliarToggle,
 } from './action-workflow.js';
@@ -80,11 +86,25 @@ export async function createApp(options: {
   });
   const uploadDirectory = path.join(options.directory, 'maps');
   await mkdir(uploadDirectory, { recursive: true });
-  const visibleToken = (person: Identity, t: (typeof engine.state.scene.tokens)[number]) =>
+  const visibleToken = (
+    person: Identity,
+    t: (typeof engine.state.scene.tokens)[number],
+    scene = person.role === 'dm' ? engine.state.scene : viewerScene(engine.state, person.id),
+  ) =>
     person.role === 'dm' ||
-    (t.visible && (t.ownerId === person.id || fogReveals(engine.state.scene, t)));
-  const visibleId = (person: Identity, id: string) =>
-    engine.state.scene.tokens.some((t) => t.id === id && visibleToken(person, t));
+    (t.ownerId === person.id &&
+      engine.state.characters.some((c) => c.id === t.id && c.arcana.vessel === c.id)) ||
+    (t.visible &&
+      (t.ownerId === person.id ||
+        fogReveals(scene, t) ||
+        engine.state.combat.effects.some(
+          (e) =>
+            e.dose?.kind === 'sensor' &&
+            e.dose.anchor &&
+            engine.state.characters.some((c) => c.id === e.actorId && c.ownerId === person.id) &&
+            Math.hypot(t.x - e.dose.anchor.x, t.y - e.dose.anchor.y) <=
+              engine.state.scene.grid.size * 6,
+        )));
 
   const presence = (): Snapshot['people'] =>
     engine.state.identities.map(({ id, name, role }) => {
@@ -102,142 +122,178 @@ export async function createApp(options: {
         ...(measurements.length ? { latencyMs: Math.min(...measurements) } : {}),
       };
     });
-  const snapshot = (person: Identity): Snapshot => ({
-    campaignName: options.name,
-    personalLibrary: options.personalLibrary,
-    personalRequests: engine.state.personalRequests.filter(
-      (r) => person.role === 'dm' || r.personId === person.id,
-    ),
-    revision: engine.state.revision,
-    settings: engine.state.settings,
-    shop:
-      person.role === 'dm'
-        ? engine.state.shop
-        : {
-            ...engine.state.shop,
-            offers: engine.state.shop.open ? engine.state.shop.offers : [],
-            orders: engine.state.shop.orders.filter((o) => o.buyerId === person.id),
-          },
-    proposals: engine.state.proposals.filter(
-      (p) => person.role === 'dm' || p.personId === person.id,
-    ),
-    compendium: engine.state.compendium.filter((e) => e.ownerId === person.id || e.shared),
-    replacements: engine.state.replacements.filter(
-      (r) =>
-        person.role === 'dm' || (visibleId(person, r.targetId) && visibleId(person, r.sourceId)),
-    ),
-    scene: {
-      ...engine.state.scene,
-      drawings: engine.state.scene.drawings?.filter(
-        (d) => person.role === 'dm' || drawingVisible(engine.state.scene, d.points),
+  const snapshot = (person: Identity): Snapshot => {
+    const scene = person.role === 'dm' ? engine.state.scene : viewerScene(engine.state, person.id);
+    const tokens = scene.tokens.filter((t) => visibleToken(person, t, scene));
+    const ids = new Set(tokens.map((t) => t.id));
+    const visibleId = (_person: Identity, id: string) => ids.has(id);
+    const groups = new Map<string, number>();
+    const teams = Object.fromEntries(
+      engine.state.characters
+        .filter((c) => ids.has(c.id))
+        .map((c) => {
+          const k = side(engine.state, c);
+          if (!groups.has(k)) groups.set(k, groups.size);
+          return [c.id, groups.get(k)!] as const;
+        }),
+    );
+    return {
+      teams,
+      campaignName: options.name,
+      personalLibrary: options.personalLibrary,
+      personalRequests: engine.state.personalRequests.filter(
+        (r) => person.role === 'dm' || r.personId === person.id,
       ),
-      tokens: engine.state.scene.tokens
-        .filter((token) => visibleToken(person, token))
-        .map((token) => {
+      revision: engine.state.revision,
+      settings: engine.state.settings,
+      shop:
+        person.role === 'dm'
+          ? engine.state.shop
+          : {
+              ...engine.state.shop,
+              offers: engine.state.shop.open ? engine.state.shop.offers : [],
+              orders: engine.state.shop.orders.filter((o) => o.buyerId === person.id),
+            },
+      proposals: engine.state.proposals.filter(
+        (p) => person.role === 'dm' || p.personId === person.id,
+      ),
+      compendium: engine.state.compendium.filter((e) => e.ownerId === person.id || e.shared),
+      replacements: engine.state.replacements.filter(
+        (r) =>
+          person.role === 'dm' || (visibleId(person, r.targetId) && visibleId(person, r.sourceId)),
+      ),
+      scene: {
+        ...scene,
+        drawings: engine.state.scene.drawings?.filter(
+          (d) => person.role === 'dm' || drawingVisible(scene, d.points),
+        ),
+        tokens: tokens.map((token) => {
           const c = engine.state.characters.find((c) => c.id === token.id);
           return {
             ...token,
             ...(c
               ? {
+                  name:
+                    engine.state.combat.effects.find(
+                      (e) => e.actorId === c.id && e.tags.includes('power-disguise-self'),
+                    )?.label ?? token.name,
                   vitals: {
                     state: c.lifeState ?? (c.hp.current ? 'alive' : 'unconscious'),
                     tempHP: c.hp.temp,
                   },
                   concentrating: !!c.concentration,
                   summoned: !!c.summon,
+                  wardLights: wards(c, 'aura').flatMap((i) =>
+                    i.protection?.point ? [{ ...i.protection.point, radius: i.ward!.radius }] : [],
+                  ),
+                  auraBonus: defensiveAura(engine.state, c),
+                  light: lightRadii(c),
                 }
               : {}),
           };
         }),
-    },
-    chat: engine.state.chat.filter(
-      (e) =>
-        person.role === 'dm' ||
-        (e.visibility !== 'dm' &&
-          (!e.actors || e.actors.every((id) => visibleId(person, id))) &&
-          (!e.action ||
-            [e.action.characterId, ...(e.action.targets ?? []).map((t) => t.id)].every((id) =>
-              visibleId(person, id),
-            )) &&
-          (!e.roll?.review || visibleId(person, e.roll.review.actorId))),
-    ),
-    characters: engine.state.characters.filter(
-      (c) => person.role === 'dm' || c.ownerId === person.id,
-    ),
-    combat:
-      person.role === 'dm'
-        ? engine.state.combat
-        : {
-            ...engine.state.combat,
-            help: engine.state.combat.help?.filter(
-              (h) => visibleId(person, h.helperId) && visibleId(person, h.targetId),
-            ),
-            opportunities: engine.state.combat.opportunities?.filter(
-              (o) =>
+      },
+      chat: engine.state.chat.filter(
+        (e) =>
+          person.role === 'dm' ||
+          ((!e.readers || e.readers.includes(person.id)) &&
+            e.visibility !== 'dm' &&
+            (!e.actors || e.actors.every((id) => visibleId(person, id))) &&
+            (!e.action ||
+              [e.action.characterId, ...(e.action.targets ?? []).map((t) => t.id)].every((id) =>
+                visibleId(person, id),
+              )) &&
+            (!e.roll?.review || visibleId(person, e.roll.review.actorId))),
+      ),
+      characters: engine.state.characters.filter(
+        (c) => person.role === 'dm' || c.ownerId === person.id,
+      ),
+      combat:
+        person.role === 'dm'
+          ? engine.state.combat
+          : {
+              ...engine.state.combat,
+              followups: undefined,
+              help: engine.state.combat.help?.filter(
+                (h) => visibleId(person, h.helperId) && visibleId(person, h.targetId),
+              ),
+              opportunities: engine.state.combat.opportunities?.filter(
+                (o) =>
+                  engine.state.characters.some(
+                    (c) => c.id === o.actorId && c.ownerId === person.id,
+                  ) && visibleId(person, o.targetId),
+              ),
+              pendingMovement:
+                engine.state.combat.pendingMovement &&
                 engine.state.characters.some(
-                  (c) => c.id === o.actorId && c.ownerId === person.id,
-                ) && visibleId(person, o.targetId),
-            ),
-            pendingMovement:
-              engine.state.combat.pendingMovement &&
-              engine.state.characters.some(
-                (c) =>
-                  c.id === engine.state.combat.pendingMovement!.actorId && c.ownerId === person.id,
+                  (c) =>
+                    c.id === engine.state.combat.pendingMovement!.actorId &&
+                    c.ownerId === person.id,
+                )
+                  ? engine.state.combat.pendingMovement
+                  : null,
+              zones: engine.state.combat.zones.filter(
+                (zone) =>
+                  zone.spellId?.startsWith('terrain-') ||
+                  engine.state.scene.tokens.some((t) => t.id === zone.actorId && ids.has(t.id)),
+              ),
+              currentId: engine.state.scene.tokens.some(
+                (t) => t.id === engine.state.combat.currentId && ids.has(t.id),
               )
-                ? engine.state.combat.pendingMovement
+                ? engine.state.combat.currentId
                 : null,
-            zones: engine.state.combat.zones.filter((zone) =>
-              engine.state.scene.tokens.some(
-                (t) => t.id === zone.actorId && visibleToken(person, t),
+              actors: engine.state.combat.actors.filter((a) =>
+                engine.state.scene.tokens.some((t) => t.id === a.id && ids.has(t.id)),
               ),
-            ),
-            currentId: engine.state.scene.tokens.some(
-              (t) => t.id === engine.state.combat.currentId && visibleToken(person, t),
-            )
-              ? engine.state.combat.currentId
-              : null,
-            actors: engine.state.combat.actors.filter((a) =>
-              engine.state.scene.tokens.some((t) => t.id === a.id && visibleToken(person, t)),
-            ),
-            checks: engine.state.combat.checks.filter((check) =>
-              engine.state.characters.some(
-                (c) => c.id === check.actorId && c.ownerId === person.id,
-              ),
-            ),
-            effects: engine.state.combat.effects.filter((effect) =>
-              engine.state.scene.tokens.some(
-                (t) => t.id === effect.actorId && visibleToken(person, t),
-              ),
-            ),
-            concentrations: engine.state.combat.concentrations
-              .filter((effect) =>
-                engine.state.scene.tokens.some(
-                  (t) => t.id === effect.actorId && visibleToken(person, t),
+              checks: engine.state.combat.checks.filter((check) =>
+                engine.state.characters.some(
+                  (c) => c.id === check.actorId && c.ownerId === person.id,
                 ),
-              )
-              .map((effect) => ({
-                ...effect,
-                targetIds: effect.targetIds.filter((id) =>
-                  engine.state.scene.tokens.some((t) => t.id === id && visibleToken(person, t)),
-                ),
+              ),
+              effects: engine.state.combat.effects.filter((effect) =>
+                engine.state.scene.tokens.some((t) => t.id === effect.actorId && ids.has(t.id)),
+              ),
+              concentrations: engine.state.combat.concentrations
+                .filter((effect) =>
+                  engine.state.scene.tokens.some((t) => t.id === effect.actorId && ids.has(t.id)),
+                )
+                .map((effect) => ({
+                  ...effect,
+                  targetIds: effect.targetIds.filter((id) =>
+                    engine.state.scene.tokens.some((t) => t.id === id && ids.has(t.id)),
+                  ),
+                })),
+            },
+      me: { id: person.id, name: person.name, role: person.role, online: true },
+      people: presence(),
+      ...(person.role === 'dm'
+        ? {
+            invites: engine.state.identities
+              .filter((item) => item.role === 'player')
+              .map(({ id, name, credential, disabled }) => ({
+                id,
+                name,
+                credential: disabled ? '' : credential,
+                disabled,
               })),
-          },
-    me: { id: person.id, name: person.name, role: person.role, online: true },
-    people: presence(),
-    ...(person.role === 'dm'
-      ? {
-          invites: engine.state.identities
-            .filter((item) => item.role === 'player')
-            .map(({ id, name, credential, disabled }) => ({
-              id,
-              name,
-              credential: disabled ? '' : credential,
-              disabled,
-            })),
-        }
-      : {}),
-  });
+          }
+        : {}),
+    };
+  };
+  let sequence = 0;
+  const bases = new WeakMap<Socket, Basis>();
+  const full = (socket: Socket, person: Identity) => {
+    const view = snapshot(person);
+    if (socket.handshake.auth.delta !== 1) {
+      socket.emit('session:snapshot', view);
+      return;
+    }
+    const current = signatures()(view, ++sequence);
+    bases.set(socket, current);
+    socket.emit('session:snapshot', view, current.seq);
+  };
   const broadcast = () => {
+    const seats = new Map<string, { person: Identity; sockets: Socket[] }>();
     for (const socket of [...io.sockets.sockets.values()]) {
       const current = engine.identity(socket.data.identity.credential);
       if (!current) {
@@ -246,7 +302,29 @@ export async function createApp(options: {
         continue;
       }
       Object.assign(socket.data.identity, current);
-      socket.emit('session:snapshot', snapshot(current));
+      let seat = seats.get(current.id);
+      if (!seat) seats.set(current.id, (seat = { person: current, sockets: [] }));
+      seat.sockets.push(socket);
+    }
+    const sign = signatures();
+    for (const { person, sockets } of seats.values()) {
+      const view = snapshot(person);
+      const groups = new Map<Basis | undefined, string[]>();
+      let current: Basis | undefined;
+      for (const socket of sockets) {
+        const prior = bases.get(socket);
+        if (prior) {
+          current ??= sign(view, ++sequence);
+          bases.set(socket, current);
+        }
+        let ids = groups.get(prior);
+        if (!ids) groups.set(prior, (ids = []));
+        ids.push(socket.id);
+      }
+      for (const [prior, ids] of groups) {
+        if (prior && current) io.to(ids).emit('session:delta', difference(view, prior, current));
+        else io.to(ids).emit('session:snapshot', view);
+      }
     }
   };
   const canSee = (person: Identity, tokenId: string) =>
@@ -429,6 +507,8 @@ export async function createApp(options: {
   io.on('connection', (socket) => {
     const person: Identity = socket.data.identity;
     const probe = () => {
+      const cursor = bases.get(socket);
+      if (cursor) socket.emit('session:cursor', cursor.seq);
       const started = performance.now();
       socket.timeout(3000).emit('session:probe', (error: Error | null) => {
         if (error || !socket.connected) return;
@@ -491,7 +571,7 @@ export async function createApp(options: {
             canSee(recipient.data.identity, input.tokenId) &&
             (recipient.data.identity.role === 'dm' ||
               person.id === recipient.data.identity.id ||
-              fogReveals(engine.state.scene, input))
+              playerSees(engine.state, recipient.data.identity.id, input))
           )
             recipient.volatile.emit('token:preview', preview);
         }
@@ -628,7 +708,7 @@ export async function createApp(options: {
           if (ping)
             for (const recipient of io.sockets.sockets.values()) {
               const viewer: Identity = recipient.data.identity;
-              if (viewer.role === 'dm' || fogReveals(engine.state.scene, ping))
+              if (viewer.role === 'dm' || playerSees(engine.state, viewer.id, ping))
                 recipient.emit('scene:ping', ping);
             }
           return;
@@ -782,7 +862,7 @@ export async function createApp(options: {
       combatCommandSchema,
       (input) =>
         engine.characterCommand(person, input.requestId, (state, d20, die) => {
-          combatCommand(state, person, input, d20, die);
+          submitCombat(state, person, input, d20, die);
           resumeAutomatic(state, d20, die);
         }),
       true,
@@ -839,11 +919,13 @@ export async function createApp(options: {
       4,
     );
     handle('session:ping', z.object({}), () => Date.now());
-    broadcast();
+    handle('session:resync', z.object({}), () => full(socket, person), false, 5);
+    full(socket, person);
+    publishPresence();
     socket.on('disconnect', () => {
       clearInterval(probeTimer);
       clearPreviews(engine.releaseSocket(socket.id));
-      broadcast();
+      publishPresence();
     });
   });
 

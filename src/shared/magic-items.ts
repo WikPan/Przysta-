@@ -1,3 +1,4 @@
+import { itemSpells } from './item-spells.js';
 import { z } from 'zod';
 import { spellSchema, spellLibrary, type Spell } from './characters.js';
 import type { InventoryItem } from './character-extras.js';
@@ -26,6 +27,7 @@ export const powerList: Spell[] = [
     description: 'Dotyk · wydaj 1 punkt za 1 HP. Nie działa na nieumarłych ani konstrukty.',
   },
   ...spellLibrary,
+  ...itemSpells,
 ];
 // Views keep the original charge object so all consumers debit the same pool.
 export function powerItem(i: InventoryItem, key: string): InventoryItem {
@@ -63,10 +65,26 @@ export function itemSpell(item: InventoryItem | undefined, key: string): Spell |
   const spell =
     item?.grantedSpell === key ? powerList.find((spell) => spell.id === key) : undefined;
   return spell && item?.forge
-    ? { ...spell, castingAbility: item.forge.ability, castingClass: undefined }
+    ? {
+        ...spell,
+        ...(item.forge.rounds && spell.durationRounds
+          ? { durationRounds: item.forge.rounds, duration: item.forge.rounds + ' rund' }
+          : {}),
+        cost: item.forge.action ?? spell.cost,
+        targeting: {
+          ...spell.targeting,
+          ...(item.forge.target === 'self' ? { kind: 'self' as const } : {}),
+          sizeFeet: item.forge.areaFeet ?? spell.targeting.sizeFeet,
+          rangeFeet: item.forge.rangeFeet ?? spell.targeting.rangeFeet,
+        },
+        range: item.forge.rangeFeet ? item.forge.rangeFeet + ' stóp' : spell.range,
+        castingAbility: item.forge.ability,
+        castingClass: undefined,
+      }
     : spell;
 }
 export function itemChargeCost(item: InventoryItem, spell: Spell, level: number) {
+  if (level > (item.forge?.maxLevel ?? 9)) return Infinity;
   if (level < spell.level || (!spell.level && level > 0)) return Infinity;
   if (item.chargeCasting?.upcast === false)
     return level === (item.forge?.castLevel ?? spell.level)

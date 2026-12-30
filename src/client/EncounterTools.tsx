@@ -1,3 +1,6 @@
+import { domainPower as formPower } from '../shared/domain-powers';
+import { elementals, greaterBeasts } from '../shared/beast-forms';
+import { DoseUse } from './DoseControls';
 import { itemActive, type InventoryItem } from '../shared/character-extras';
 import { itemPowers, itemSpell, itemChargeCost } from '../shared/magic-items';
 import type { SigilMotif } from '../shared/iconography';
@@ -178,7 +181,9 @@ export function EffectStrip({
         <p>
           Kontrola:{' '}
           {c.undeadControl.controlled
-            ? `${Math.ceil(c.undeadControl.remainingMinutes)} minut`
+            ? c.undeadControl.permanent
+              ? 'bez limitu'
+              : `${Math.ceil(c.undeadControl.remainingMinutes)} minut`
             : 'utracona · DM przejmuje jednostkę'}
         </p>
       )}
@@ -201,7 +206,20 @@ export function EffectStrip({
             }
           >
             <option value="">Wybierz znaną formę…</option>
-            {beastForms.map((f) => (
+            {formPower(c, 'elements') &&
+              elementals.map((f) => (
+                <option
+                  key={f.id}
+                  value={f.id}
+                  disabled={(c.resources.find((r) => r.id === 'wild-shape')?.remaining ?? 0) < 2}
+                >
+                  {f.name} · 2 użycia
+                </option>
+              ))}
+            {[
+              ...beastForms,
+              ...greaterBeasts.filter((f) => (formPower(c, 'moonForms')?.rank ?? 0) >= 3 * f.cr),
+            ].map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name} · CR {f.cr}
               </option>
@@ -282,7 +300,7 @@ export function EffectStrip({
       {s.me.role === 'dm' && !s.combat.active && (
         <div className="effect-time-tools">
           <small>Upływ czasu świata</small>
-          {[10, 60, 480].map((minutes) => (
+          {[10, 60, 480, 1440, 10080].map((minutes) => (
             <button
               key={minutes}
               className="text-button"
@@ -292,7 +310,12 @@ export function EffectStrip({
                   .catch((e) => notify(e.message))
               }
             >
-              +{minutes < 60 ? `${minutes} min` : `${minutes / 60} h`}
+              +
+              {minutes >= 1440
+                ? minutes / 1440 + ' d'
+                : minutes < 60
+                  ? `${minutes} min`
+                  : `${minutes / 60} h`}
             </button>
           ))}
         </div>
@@ -373,7 +396,7 @@ export function SpecialActions({
         i.quantity > 0 &&
         (i.consumable || i.grantedSpell || i.category === 'potion'),
     );
-  const useItem = async (i: InventoryItem) => {
+  const useItem = async (i: InventoryItem, target = '', choice = '') => {
     if (busy) return;
     if (i.grantedSpell && intent) {
       intent({
@@ -390,6 +413,8 @@ export function SpecialActions({
     try {
       await session.request('character:action', {
         kind: 'item',
+        targetIds: target ? [target] : [],
+        powerChoice: choice,
         key: i.id,
         mode: 'normal',
         characterId: c.id,
@@ -404,6 +429,17 @@ export function SpecialActions({
     }
   };
   const itemButton = (i: InventoryItem) => {
+    if (i.consumable?.mix)
+      return (
+        <DoseUse
+          key={i.id}
+          item={i}
+          c={c}
+          session={session}
+          busy={busy}
+          use={(target, choice) => useItem(i, target, choice)}
+        />
+      );
     const spell = itemSpell(i, i.grantedSpell);
     const issue = i.grantedSpell
       ? !intent || !spell
@@ -411,6 +447,7 @@ export function SpecialActions({
         : !itemActive(i)
           ? 'Wyposaż i dostrój'
           : i.charges &&
+              !i.charges.risk &&
               i.charges.remaining < itemChargeCost(i, spell, i.forge?.castLevel ?? spell.level) &&
               !(i.forge?.slot && c.slots[(i.forge.castLevel ?? spell.level) - 1]?.remaining)
             ? 'Brak ładunków'

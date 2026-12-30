@@ -1,3 +1,5 @@
+import { clearSightLine } from './vision.js';
+import { indifferent } from './attitudes.js';
 import { conditionSuppressed } from '../shared/character-extras.js';
 import { polearmKind, polearmEntry } from '../shared/polearm.js';
 import { applyMovementZones } from './combat-rules.js';
@@ -11,10 +13,12 @@ export function offerOpportunity(
   to: { x: number; y: number; altitude?: number },
   cost: number,
   airborne = false,
+  exempt?: string,
 ) {
   const mover = state.scene.tokens.find((t) => t.id === id);
   const team = (id: string) => {
-    const parent = state.characters.find((c) => c.id === id)?.summon?.parentId;
+    const summon = state.characters.find((c) => c.id === id)?.summon;
+    const parent = summon?.wildGuest ? undefined : summon?.parentId;
     return state.scene.tokens.find((t) => t.id === (parent ?? id))?.kind;
   };
   if (state.characters.some((c) => c.id === id && c.familiar?.form === 'owl' && c.flight.active))
@@ -32,7 +36,12 @@ export function offerOpportunity(
     if (
       !c ||
       !t ||
+      indifferent(state, actor.id, id) ||
+      actor.id === exempt ||
       !actor.reaction ||
+      state.combat.effects.some(
+        (e) => e.actorId === actor.id && e.tags.some((t) => t.startsWith('confusion-')),
+      ) ||
       !c.hp.current ||
       c.familiar ||
       t.id === id ||
@@ -45,6 +54,15 @@ export function offerOpportunity(
       )
     )
       return [];
+    const echo = state.scene.tokens.find(
+      (e) =>
+        state.characters.some(
+          (p) =>
+            p.id === e.id && p.summon?.projection && p.summon.parentId === c.id && p.hp.current,
+        ) &&
+        feetDistance(e, from, state.scene.grid.size) <= 5.01 &&
+        feetDistance(e, to, state.scene.grid.size) > 5.01,
+    );
     const options = c.weapons
       .filter(
         (w) =>
@@ -53,10 +71,13 @@ export function offerOpportunity(
       .map((w) => {
         const range = Number(w.range.match(/\d+/)?.[0] ?? 5);
         if (
+          clearSightLine(state, t, from) &&
           feetDistance(t, from, state.scene.grid.size) <= range + 0.01 &&
           feetDistance(t, to, state.scene.grid.size) > range + 0.01
         )
           return { w, point: from };
+        if (echo && clearSightLine(state, echo, from))
+          return { w, point: from, projectionId: echo.id };
         if (
           c.progression?.feats.includes('polearm-master') &&
           ['glaive', 'halberd', 'pike', 'quarterstaff', 'spear'].includes(polearmKind(w))
@@ -69,7 +90,7 @@ export function offerOpportunity(
             to,
             (Math.sqrt(range * range - vertical * vertical) / 5) * state.scene.grid.size,
           );
-          if (point) return { w, point };
+          if (point && clearSightLine(state, t, point)) return { w, point };
         }
         return null;
       })
@@ -81,6 +102,7 @@ export function offerOpportunity(
             id: randomUUID(),
             actorId: c.id,
             targetId: id,
+            projectionId: choice.projectionId,
             weaponId: choice.w.id,
             from: { x: choice.point.x, y: choice.point.y, altitude: from.altitude },
           },

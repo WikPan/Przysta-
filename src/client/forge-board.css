@@ -98,6 +98,7 @@
 .fb-handle:active {
   cursor: grabbing;
 }
+.lineage-forge .fb-box.spell .fb-handle button.fb-port,
 .weapon-forge .fb-handle button.fb-port {
   display: block;
   width: 18px;
@@ -502,4 +503,128 @@
 }
 .weapon-forge .forge-trait .fb-row button {
   flex: 0 0 auto;
+}
+
+.regen-inputs {
+  display: grid;
+  grid-template-columns: 52px 60px auto 60px auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+.weapon-forge .forge-trait .regen-inputs :is(select, input) {
+  padding: 3px;
+}
+
+.regrowth-inputs {
+  display: grid;
+  grid-template-columns: 66px auto 55px 85px;
+  gap: 4px;
+  align-items: center;
+}
+.weapon-forge .forge-trait .regrowth-inputs :is(select, input) {
+  padding: 3px;
+}
+.injury-panel {
+  border: 1px solid #66503a;
+  background: #211e20;
+  color: #dec59b;
+  padding: 9px 12px;
+  border-radius: 8px;
+  margin: 12px 0;
+}
+.injury-panel summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.injury-panel form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+.injury-panel input {
+  min-width: 120px;
+  flex: 1;
+}
+.injury-panel p {
+  font-size: 13px;
+  margin: 8px 0;
+}
+
+.light-inputs {
+  display: grid;
+  grid-template-columns: 58px 65px minmax(0, 1fr);
+  gap: 5px;
+  width: 244px;
+}
+.weapon-forge .forge-trait .light-inputs :is(select, input) {
+  width: 100%;
+  min-width: 0;
+  padding: 3px;
+}
+.light-inputs label {
+  font-size: 11px;
+  min-width: 0;
+}
+.button.item-light {
+  height: auto;
+  white-space: normal;
+  line-height: 1.3;
+  padding: 6px 10px;
+}
+.button.item-light small {
+  display: block;
+  font-weight: 400;
+}
+.button.item-light[aria-pressed='true'] {
+  color: #ffdc95;
+  border-color: #cc9955;
+  background: #392f23;
+  opacity: 1;
+}
+.burst-options {
+  display: grid;
+  grid-template-columns: repeat(4, 58px);
+  gap: 4px;
+  font-size: 11px;
+}
+.burst-options select {
+  grid-column: span 4;
+}
+.weapon-forge .forge-trait .burst-options :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  padding: 2px;
+  height: 26px;
+}
+
+.weapon-forge .bond-options {
+  max-height: 210px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid #465368;
+  padding: 8px 6px 6px 0;
+}
+.bond-actions,
+.bond-actions > div {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+.bond-actions .button {
+  width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.bond-actions small {
+  display: block;
+  color: #aabed2;
+}
+.bond-actions select {
+  max-width: 100%;
 }

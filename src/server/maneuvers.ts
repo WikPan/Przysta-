@@ -1,19 +1,15 @@
+import { domainPower } from '../shared/domain-powers.js';
 import { abilityScore } from '../shared/character-extras.js';
 import type { Campaign, ChatEntry } from '../shared/model.js';
 import { modifier, proficiency, type Character } from '../shared/characters.js';
 import { classLevel } from '../shared/rule-packs.js';
 import { addCheck, combatLog, resolveCheck } from './combat-rules.js';
 import { RuleError } from './errors.js';
-export const attackManeuvers = [
-  'Precision Attack',
-  'Trip Attack',
-  'Menacing Attack',
-  'Disarming Attack',
-  'Pushing Attack',
-] as const;
+import { attackManeuvers } from '../shared/martial.js';
+
 export function maneuverDie(c: Character, name: string, die: (s: number) => number) {
   const pool = c.resources.find((r) => r.id === 'superiority'),
-    level = classLevel(c, 'fighter');
+    level = domainPower(c, 'superiorityDice')?.rank ?? classLevel(c, 'fighter');
   if (!pool?.remaining || !pool.selections.includes(name))
     throw new RuleError('Manewr nie jest wybrany lub brakuje Superiority Dice.');
   pool.remaining--;
@@ -39,6 +35,10 @@ export function maneuverRider(
     !target.hp.current
   )
     return;
+  if (
+    ['Lunging Attack', 'Feinting Attack', 'Maneuvering Attack', 'Distracting Strike'].includes(name)
+  )
+    return;
   const dc =
     8 +
     proficiency(c) +
@@ -51,7 +51,7 @@ export function maneuverRider(
   const check = addCheck(state, {
     actorId: target.id,
     kind: 'save',
-    ability: name === 'Menacing Attack' ? 'wis' : 'str',
+    ability: ['Goading Attack', 'Menacing Attack'].includes(name) ? 'wis' : 'str',
     dc,
     label: name,
     entryId: null,

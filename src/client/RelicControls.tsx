@@ -1,3 +1,8 @@
+import { useState } from 'react';
+import { bondTraining } from '../shared/bonds';
+import { forms } from '../shared/called-forms';
+import { BondEditor } from './BondEditor';
+import { bondSchema, bondLabel } from '../shared/bonds';
 import { PawPrint, Skull, Orbit } from 'lucide-react';
 import { beastForms } from '../shared/beast-forms';
 import { itemActive, type InventoryItem, type RelicPower } from '../shared/character-extras';
@@ -149,6 +154,21 @@ export function RelicEditor({
         <select
           value={p.template ? 'stored' : p.form}
           onChange={(e) => {
+            const key = e.target.value.slice(8);
+            if (e.target.value.startsWith('profile:') && Object.hasOwn(forms, key)) {
+              const profile = forms[key];
+              patch({
+                form: key,
+                template: profile.template,
+                bond: bondSchema.parse({
+                  ...p.bond,
+                  group: [],
+                  multi: profile.multi,
+                  flight: profile.flight,
+                }),
+              });
+              return;
+            }
             const entry = creatures.find((v) => 'template:' + v.id === e.target.value);
             if (entry)
               patch({
@@ -160,9 +180,14 @@ export function RelicEditor({
                       ? 'humanoid'
                       : 'other',
                 template: entry.template,
+                bond: p.bond ? { ...p.bond, group: [], multi: 1, flight: false } : undefined,
               });
             else if (e.target.value !== 'stored')
-              patch({ form: e.target.value, template: undefined });
+              patch({
+                form: e.target.value,
+                template: undefined,
+                bond: p.bond ? { ...p.bond, group: [], multi: 1, flight: false } : undefined,
+              });
           }}
         >
           {p.template && <option value="stored">{p.template.name} · kopia</option>}
@@ -171,6 +196,15 @@ export function RelicEditor({
               {creatures.map(({ id, template }) => (
                 <option key={id} value={'template:' + id}>
                   {template.name} · KP {template.ac}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {kind === 'calling' && (
+            <optgroup label="Profile przywołań">
+              {Object.entries(forms).map(([id, v]) => (
+                <option key={id} value={'profile:' + id}>
+                  {v.template.name}
                 </option>
               ))}
             </optgroup>
@@ -247,6 +281,7 @@ export function RelicEditor({
         {p.template?.speed ?? (form?.fly || form?.speed)} stóp
       </small>
       {remove}
+      <BondEditor p={p} patch={patch} calling={kind === 'calling'} />
     </div>
   );
 }
@@ -262,7 +297,9 @@ export function RelicActions({
   notify: (s: string) => void;
 }) {
   const s = session.snapshot!;
-  const send = (kind: string, targetId = item.id) =>
+  const [chargeCount, setChargeCount] = useState(1);
+  const spend = Math.max(1, Math.min(item.calling?.remaining ?? 1, chargeCount));
+  const send = (kind: string, targetId = item.id, name = '') =>
     session
       .request('character:manage', {
         requestId: createId(),
@@ -270,6 +307,8 @@ export function RelicActions({
         revision: c.revision,
         kind,
         targetId,
+        name,
+        amount: kind === 'calling' ? spend : 1,
         classId: kind === 'wildShape' ? 'revert' : '',
       })
       .catch((e) => notify(e.message));
@@ -291,70 +330,124 @@ export function RelicActions({
       {(['transformation', 'calling'] as const).map((k) => {
         const power = item[k];
         if (!power) return null;
-        const pet = s.characters.find(
+        const bond = power.bond;
+        const pets = s.characters.filter(
           (p) => p.summon?.parentId === c.id && p.summon.itemSource === item.id,
         );
+        const pet = pets[0];
         const revert = k === 'transformation' && c.wildShape?.itemSource === item.id;
-        if (k === 'calling' && pet)
-          return (
-            <button
-              key={k}
-              className="button secondary"
-              disabled={s.combat.currentId === pet.id}
-              onClick={() => void send('dismiss', pet.id)}
-            >
-              <PawPrint size={17} />
-              <span>
-                Odeślij · {pet.name}
-                <small>
-                  {pet.hp.current}/{pet.hp.max} HP · {pet.summon?.remainingRounds} rund
-                </small>
-                <small>
-                  {item.name} · {power.remaining}/{power.max}
-                </small>
-              </span>
-            </button>
-          );
         const Icon = icons[k];
         const reason = !active
           ? 'Wyposaż i dostrój'
           : c.wildShape
             ? 'Trwa przemiana'
-            : k === 'calling' && pet
-              ? 'Przywołanie · ' + pet.summon?.remainingRounds + ' rund'
-              : power.cost === 'action'
-                ? 'Akcja'
-                : 'Bonus akcja';
+            : bond?.building
+              ? 'Budowa · ' + Math.ceil(bond.building / 14400) + ' dni'
+              : bond?.wait
+                ? 'Odnowa · ' + Math.ceil(bond.wait / 10) + ' min'
+                : bond?.buildDays
+                  ? bond.progress
+                    ? 'Dokończ budowę'
+                    : 'Rozpocznij · ' + bond.gold + ' gp'
+                  : k === 'calling' && pet && !bond?.parallel
+                    ? pet.summon?.remainingRounds === undefined
+                      ? 'Aktywne przywołanie'
+                      : 'Przywołanie · ' + pet.summon.remainingRounds + ' rund'
+                    : bond?.bothActions
+                      ? 'Akcja i bonus'
+                      : power.cost === 'action'
+                        ? 'Akcja'
+                        : 'Bonus akcja';
         return (
-          <button
-            key={k}
-            className="button secondary"
-            disabled={
-              !revert &&
-              (!active || !power.remaining || !!c.wildShape || (k === 'calling' && !!pet))
-            }
-            onClick={() => void send(revert ? 'wildShape' : k)}
-          >
-            <Icon size={17} />
-            <span>
-              {revert
-                ? 'Zakończ przemianę'
-                : relicLabels[k] +
-                  ' · ' +
-                  (power.template?.name ?? beastForms.find((f) => f.id === power.form)?.name)}
+          <div className="bond-actions" key={k}>
+            {bond && !bondTraining(c, bond) && (
               <small>
-                {item.name} · {power.remaining}/{power.max} · {events[power.recharge]}
+                {bond.training === 'wind'
+                  ? 'Brak biegłości w instrumencie dętym.'
+                  : 'Brak biegłości · istoty będą wrogie!'}
               </small>
-              <small>
+            )}
+            {bond?.perCharge && power.remaining > 0 && (
+              <label>
+                Wydaj ładunki{' '}
+                <select value={spend} onChange={(e) => setChargeCount(+e.target.value)}>
+                  {Array.from({ length: power.remaining }, (_, n) => (
+                    <option key={n}>{n + 1}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {k === 'calling' &&
+              pets.map((p) => (
+                <div key={p.id}>
+                  <button
+                    className="button secondary"
+                    disabled={s.combat.currentId === p.id}
+                    onClick={() => void send('dismiss', p.id)}
+                  >
+                    Odeślij · {p.name} · {p.hp.current}/{p.hp.max} PŻ{' '}
+                    {p.summon?.remainingRounds !== undefined
+                      ? ' · ' + p.summon.remainingRounds + ' rund'
+                      : ''}
+                  </button>
+                  {bond && (
+                    <label>
+                      Rozkaz {bond.order === 'bonus' ? '· bonus' : ''}
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) void send('order', p.id, e.target.value);
+                        }}
+                      >
+                        <option value="">{p.summon?.order ?? 'Wybierz…'}</option>
+                        {['Atakuj', 'Broń się', 'Podążaj', 'Pilnuj miejsca'].map((v) => (
+                          <option key={v}>{v}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              ))}
+            <button
+              key={k}
+              className="button secondary"
+              disabled={
+                !revert &&
+                (!active ||
+                  !!bond?.building ||
+                  !!bond?.wait ||
+                  !power.remaining ||
+                  !!c.wildShape ||
+                  (k === 'calling' && !!pet && !bond?.parallel))
+              }
+              onClick={() => void send(revert ? 'wildShape' : k)}
+            >
+              <Icon size={17} />
+              <span>
                 {revert
-                  ? c.wildShape?.name +
+                  ? 'Zakończ przemianę'
+                  : relicLabels[k] +
                     ' · ' +
-                    Math.ceil((c.wildShape?.remainingMinutes ?? 0) * 10) +
-                    ' rund · bonus akcja'
-                  : reason + ' · ' + power.minutes + ' min'}
-              </small>
-            </span>
-          </button>
+                    (bond?.group.length
+                      ? 'Losowa forma'
+                      : (power.template?.name ??
+                        beastForms.find((f) => f.id === power.form)?.name))}
+                <small>
+                  {item.name} · {power.remaining}/{power.max} ·{' '}
+                  {bond?.days ? bond.days + ' dni' : events[power.recharge]}
+                </small>
+                <small>
+                  {revert
+                    ? c.wildShape?.name +
+                      ' · ' +
+                      Math.ceil((c.wildShape?.remainingMinutes ?? 0) * 10) +
+                      ' rund · bonus akcja'
+                    : reason + (bond && bond.end !== 'time' ? '' : ' · ' + power.minutes + ' min')}
+                </small>
+              </span>
+            </button>
+            {bond && <small>{bondLabel(bond)}</small>}
+          </div>
         );
       })}
     </div>

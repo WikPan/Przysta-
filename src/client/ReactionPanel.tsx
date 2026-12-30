@@ -1,3 +1,6 @@
+import { guardOptions } from '../shared/ward-rules';
+import { traits } from '../shared/ward';
+import { absorbOptions } from '../shared/charge-reactions';
 import { useState } from 'react';
 import type { Session } from './useSession';
 import { feetDistance, type CastIntent } from '../shared/combat';
@@ -92,7 +95,45 @@ export function ReactionPanel({
       )
       .map((e) => ({ c, e }));
   });
-  if (!opportunities.length && !melee.length && !parries.length)
+  const absorbs = s.characters
+    .flatMap((c) =>
+      s.combat.active && !s.combat.actors.some((a) => a.id === c.id && a.reaction)
+        ? []
+        : s.chat.flatMap((e) =>
+            absorbOptions(c, e).map((v) => ({
+              ...v,
+              c,
+              e,
+              key: [c.id, v.item.id, e.action?.castId ?? e.id].join(':'),
+            })),
+          ),
+    )
+    .filter(
+      (v, i, all) => !dismissed.includes(v.key) && all.findIndex((w) => w.key === v.key) === i,
+    );
+  const defenses = s.chat
+    .flatMap((e) => {
+      const op = e.action?.wardWindow;
+      return op && e.action?.waitingReactions
+        ? s.characters.flatMap((c) =>
+            guardOptions(s, c, e, op).map((i) => ({
+              i,
+              c,
+              e,
+              op,
+              key: [op, e.id, c.id, i.id].join(':'),
+            })),
+          )
+        : [];
+    })
+    .filter((v) => !dismissed.includes(v.key));
+  if (
+    !defenses.length &&
+    !absorbs.length &&
+    !opportunities.length &&
+    !melee.length &&
+    !parries.length
+  )
     return s.combat.pendingMovement ? (
       <section className="reaction-panel" aria-label="Ruch wstrzymany">
         <strong>Ruch wstrzymany</strong>
@@ -102,7 +143,10 @@ export function ReactionPanel({
   return (
     <section className="reaction-panel" aria-label="Możliwe reakcje">
       <header>
-        <strong>Możliwe reakcje · {opportunities.length + melee.length + parries.length}</strong>
+        <strong>
+          Możliwe reakcje ·{' '}
+          {defenses.length + absorbs.length + opportunities.length + melee.length + parries.length}
+        </strong>
         <button aria-label="Zwiń reakcje" onClick={() => setOpen(!open)}>
           {open ? '−' : '+'}
         </button>
@@ -113,6 +157,85 @@ export function ReactionPanel({
             Reaguj przed zatwierdzeniem skutku przez DM-a. Widoczność i wyzwalacz potwierdza
             prowadzący.
           </p>
+          {defenses.map(({ i, c, e, op, key }) => (
+            <article key={key}>
+              <strong>
+                {c.name} · {i.name}
+              </strong>
+              <small>
+                {e.action?.label} · reakcja{' '}
+                {op === 'snare' ? ' · wolna ręka' : i.ward!.max ? ' · 1 ładunek' : ''}
+              </small>
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await session.request('character:action', {
+                      characterId: c.id,
+                      kind: 'item',
+                      mode: 'normal',
+                      key: i.id,
+                      requestId: createId(),
+                      reactionTo: e.id,
+                      ward: { op, id: i.id, entry: e.id },
+                      combatRevision: s.combat.revision,
+                    });
+                    setDismissed((v) => [...v, key]);
+                  } catch (err) {
+                    notify((err as Error).message);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                {traits[op]}
+              </button>
+            </article>
+          ))}
+          {absorbs.map(({ item, pool, c, e, explode, total, key }) => (
+            <article key={key}>
+              <strong>
+                {c.name} · {item.name}
+              </strong>
+              <small>
+                {e.action?.label} · {pool.remaining} → {explode ? total : Math.min(total, pool.max)}
+                /{pool.max}
+                {explode ? ' · UWAGA! Eksplozja zniszczy przedmiot.' : ''}
+              </small>
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  if (
+                    explode &&
+                    !window.confirm(
+                      'Przepełnienie zniszczy przedmiot i wywoła eksplozję. Pochłonąć?',
+                    )
+                  )
+                    return;
+                  setBusy(true);
+                  try {
+                    await session.request('character:manage', {
+                      requestId: createId(),
+                      kind: 'absorb',
+                      characterId: c.id,
+                      itemId: item.id,
+                      targetId: e.id,
+                      revision: c.revision,
+                    });
+                    setDismissed((v) => [...v, key]);
+                  } catch (err) {
+                    notify((err as Error).message);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Pochłoń · reakcja
+              </button>
+              <button onClick={() => setDismissed((v) => [...v, key])}>Pomiń</button>
+            </article>
+          ))}
           {parries.map(({ c, e }) => (
             <article key={`parry:${c.id}:${e.id}`}>
               <strong>{c.name} · Parry</strong>

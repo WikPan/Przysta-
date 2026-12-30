@@ -1,9 +1,32 @@
-import { effectiveFeatures, conditionSuppressed } from '../shared/character-extras.js';
+import { solidHit } from '../shared/breaches.js';
+import { forwardArea } from '../shared/combat.js';
+import { bindingEntry, finishSteps, pulseSteps } from './spell-steps.js';
+import { route } from '../shared/route.js';
+import { breakIndifference } from './attitudes.js';
+import { characterTags } from '../shared/character-extras.js';
+import { creatureMove } from './creature-actions.js';
+import { breakProjection, projectionTick } from './projections.js';
+import { endRage, push } from './martial-rules.js';
+import { aura, pure, tagged, pulseOaths } from './oath-rules.js';
+import { trigger as autoPower } from './origin-rules.js';
+import { wildVulnerability } from './origin-rules.js';
+import { resistOrigin, luckBonus, rollMode } from './origin-rules.js';
+import { absorbWard } from './domain-powers.js';
+import { domainPower, illusionOrigin } from '../shared/domain-powers.js';
+import { invocationAura } from '../shared/attack-conditions.js';
+import { wards, heldWard, defensiveAura } from '../shared/ward-rules.js';
+import { wardPool } from './ward.js';
+import { endLift } from './travel.js';
+import { airGear, modes, hasTravel } from '../shared/travel-rules.js';
+import { magicAura } from './strikes.js';
+import { greaseCheck } from './doses.js';
+import { crossesWall, inPassage, protectedTypes } from '../shared/utility-powers.js';
+import { interruptRegrowth } from '../shared/regeneration.js';
+import { conditionSuppressed } from '../shared/character-extras.js';
 import { abilityScore } from '../shared/character-extras.js';
 import { offerOpportunity } from './opportunity.js';
 import { revertShape } from './wild-shape.js';
 import { randomUUID, randomInt } from 'node:crypto';
-import { z } from 'zod';
 import {
   areaContains,
   disabledConditions,
@@ -13,7 +36,7 @@ import {
   type CombatCheck,
   type Condition,
 } from '../shared/combat.js';
-import { saveBonus, type Character, type Spell } from '../shared/characters.js';
+import { skillBonus, saveBonus, type Character, type Spell } from '../shared/characters.js';
 import { bonusTotal, advantageReason, immunityReason } from '../shared/character-extras.js';
 import { magicalSaveAdvantage } from '../shared/character-extras.js';
 import { damageKey } from '../shared/progression-schema.js';
@@ -23,7 +46,7 @@ import type { Campaign, Identity, RollMode } from '../shared/model.js';
 import { RuleError } from './errors.js';
 import { hasEffect, movementBudget } from '../shared/effects.js';
 import { movementTrace } from '../shared/movement.js';
-import { fogReveals } from '../shared/encounter-schema.js';
+import { playerSees } from './vision.js';
 
 export function combatLog(
   state: Campaign,
@@ -70,9 +93,38 @@ export function endConcentration(state: Campaign, id: string, reason = 'zakończ
   const c = state.characters.find((c) => c.id === id);
   if (!c) return;
   const previous = c.concentration;
+  if (
+    c.wildShape?.itemSource &&
+    state.combat.concentrations.some(
+      (x) => x.actorId === id && x.tags?.includes('bond:' + c.wildShape?.itemSource),
+    )
+  )
+    revertShape(c, state);
+  endLift(state, c);
+  const dm = state.identities.find((p) => p.role === 'dm');
+  if (dm)
+    for (const pet of state.characters) {
+      if (
+        !pet.summon ||
+        !state.combat.concentrations.some(
+          (k) => k.actorId === id && pet.summon?.itemSource === 'elemental:' + k.id,
+        )
+      )
+        continue;
+      pet.summon.controllerId = pet.ownerId = dm.id;
+      const token = state.scene.tokens.find((t) => t.id === pet.id);
+      if (token) token.ownerId = dm.id;
+      pet.summon.itemSource = 'unbound';
+      pet.revision++;
+      combatLog(state, pet.name + ' · utrata kontroli, steruje MG', [pet.id, id]);
+    }
   const concentrationIds = state.combat.concentrations
     .filter((e) => e.actorId === id)
     .map((e) => e.id);
+  for (const e of state.combat.effects)
+    e.tags = e.tags.filter(
+      (t) => !t.startsWith('calmed:') || !concentrationIds.includes(t.slice(7)),
+    );
   for (const e of [...state.combat.effects])
     if (
       e.condition === 'haste' &&
@@ -101,7 +153,11 @@ export function endConcentration(state: Campaign, id: string, reason = 'zakończ
     (e) => !concentrationIds.includes(e.zoneId),
   );
   state.combat.checks = state.combat.checks.filter(
-    (e) => e.kind !== 'concentration' || e.actorId !== id || e.success !== null,
+    (e) =>
+      e.success !== null ||
+      (e.kind === 'condition'
+        ? !concentrationIds.includes(e.concentrationId ?? '')
+        : e.kind !== 'concentration' || e.actorId !== id),
   );
   c.concentration = null;
   for (const pet of [...state.characters].filter(
@@ -109,6 +165,7 @@ export function endConcentration(state: Campaign, id: string, reason = 'zakończ
   ))
     removeSummon(state, pet.id);
   c.revision++;
+  finishSteps(state);
   if (previous) combatLog(state, `${c.name}: koncentracja na ${previous} ${reason}.`, [id]);
 }
 export function addCheck(
@@ -157,6 +214,10 @@ export function resolveCheck(
     (source?.parts ?? []).map((p) => damageKey(p.type)),
   );
   const advantage =
+      (['str', 'dex', 'con'].includes(check.ability) &&
+      c.modifiers.some((m) => m.id === 'effect:gas')
+        ? 'Postać gazowa'
+        : null) ??
       advantageReason(c, check.condition) ??
       (check.ability === 'dex' && hasEffect(state.combat, c.id, 'haste', c) ? 'Haste' : null) ??
       (magicAdv
@@ -183,21 +244,49 @@ export function resolveCheck(
   if (check.forcedSuccess) {
     check.success = true;
     check.result = null;
-    combatLog(state, `${c.name}: Careful Spell — automatyczny sukces pierwszego save.`, [c.id]);
+    combatLog(
+      state,
+      `${c.name}: ${source?.sculpted?.includes(c.id) ? 'Sculpt Spells' : 'Careful Spell'} — automatyczny sukces pierwszego save.`,
+      [c.id],
+    );
     applyCheckOutcome(state, check, c);
     state.combat.revision++;
     return;
   }
   const hasAdv =
+    (check.condition === 'frightened' && !!domainPower(c, 'steelWill')) ||
+    (!!check.spell &&
+      !!tagged(state, c, 'nimbus') &&
+      ['undead', 'fiend'].includes(source?.sourceCreature ?? '')) ||
+    (!!domainPower(c, 'strideLand') &&
+      ['entangle', 'grasping-vine', 'plant-growth', 'ensnaring-strike'].includes(
+        source?.sourceId ?? '',
+      )) ||
+    invocationAura(state, c.id) ||
+    state.combat.effects.some((e) => e.actorId === c.id && e.tags.includes('roll-edge')) ||
+    !!check.advantage ||
     mode === 'advantage' ||
+    (hasTravel(c, 'gas') &&
+      (source?.effectTags?.some((t) => ['gas', 'inhaled', 'vapor'].includes(t)) ||
+        ['cloudkill', 'stinking-cloud'].includes(source?.sourceId ?? ''))) ||
+    (check.spell && (heldWard(c, 'spellAdv') || !!domainPower(c, 'spellWard'))) ||
+    (source?.singleTargetCast && heldWard(c, 'single')) ||
+    (heldWard(c, 'dragon') &&
+      state.characters.some((x) => x.id === source?.characterId && x.creatureType === 'dragon') &&
+      (/breath|oddech|frightful|przeraż/i.test(check.label) ||
+        source?.effectTags?.some((t) => ['breath', 'frightful-presence'].includes(t)))) ||
+    ((check.magical || check.spell) && magicAura(state, c)) ||
     !!advantage ||
     (check.ability === 'str' && hasEffect(state.combat, c.id, 'enlarged', c)) ||
     (check.ability === 'dex' &&
       hasEffect(state.combat, c.id, 'dodging', c) &&
       !isIncapacitated(state, c.id));
   const hasDis =
+    Number(c.domainTargets.fatigue) >= 3 ||
     mode === 'disadvantage' ||
     !!check.disadvantage ||
+    (['str', 'con'].includes(check.ability) &&
+      state.combat.effects.some((e) => e.actorId === c.id && e.tags.includes('strike-weak'))) ||
     (check.ability === 'str' && hasEffect(state.combat, c.id, 'reduced', c)) ||
     (check.ability === 'dex' && hasEffect(state.combat, c.id, 'restrained', c));
   mode = hasAdv === hasDis ? 'normal' : hasAdv ? 'advantage' : 'disadvantage';
@@ -219,18 +308,77 @@ export function resolveCheck(
     state.combat.revision++;
     return;
   }
+  const boost =
+    choice === 'roll' &&
+    state.combat.effects.find((e) => e.actorId === c.id && e.tags.includes('boost-save'));
+  const extra =
+    (boost ? randomInt(1, 5) : 0) -
+    (state.combat.effects.some((e) => e.actorId === c.id && e.tags.includes('bane-roll'))
+      ? randomInt(1, 5)
+      : 0);
+  if (boost) {
+    state.combat.effects = state.combat.effects.filter((e) => e !== boost);
+    if (
+      boost.sourceId &&
+      boost.concentrationId &&
+      !state.combat.effects.some((e) => e.concentrationId === boost.concentrationId)
+    )
+      endConcentration(state, boost.sourceId);
+  }
   const bless = hasEffect(state.combat, c.id, 'blessed', c) ? randomInt(1, 5) : 0;
   const cover =
-    check.ability === 'dex' && source?.sourceId !== 'sacred-flame'
+    check.ability === 'dex' &&
+    source?.sourceId !== 'sacred-flame' &&
+    !source?.effectTags?.includes('ignore-save-cover')
       ? (state.chat.find((e) => e.id === check.entryId)?.action?.coverBonus ?? 0)
       : 0;
-  const bonus = saveBonus(c, check.ability) + bless + cover;
+  if (choice === 'roll') mode = rollMode(state, c, mode);
+  const bonus =
+    saveBonus(c, check.ability) +
+    defensiveAura(state, c) +
+    bless +
+    extra +
+    cover +
+    (choice === 'roll' ? luckBonus(state, c, false, (n) => randomInt(1, n + 1)) : 0);
   const drawn =
     choice === 'roll' ? drawD20(state, c, 'save', d20, mode === 'normal' ? 1 : 2, mode) : null;
   const dice = drawn?.dice ?? [];
   const result = dice.length
     ? (mode === 'disadvantage' ? Math.min(...dice) : Math.max(...dice)) + bonus
     : 0;
+  if (
+    source?.singleTargetCast &&
+    !source.reflected &&
+    source.sourceType === 'spell' &&
+    source.characterId !== c.id &&
+    drawn?.natural === 20 &&
+    wards(c, 'turn').some((i) => i.ward!.level >= (source.slotLevel ?? 0))
+  ) {
+    const t = source.targets?.find((t) => t.checkId === check.id);
+    if (t) {
+      source.reflected = true;
+      check.result = result;
+      check.success = true;
+      const reflected = {
+        ...check,
+        id: randomUUID(),
+        actorId: source.characterId,
+        result: null,
+        success: null,
+      };
+      state.combat.checks.push(reflected);
+      t.id = source.characterId;
+      t.checkId = reflected.id;
+      const con = state.combat.concentrations.find((e) => e.id === source.concentrationId);
+      if (con) con.targetIds = [source.characterId];
+      combatLog(state, c.name + ' · naturalne 20, odbicie ' + source.label, [
+        c.id,
+        source.characterId,
+      ]);
+      state.combat.revision++;
+      return;
+    }
+  }
   check.result = choice === 'roll' ? result : null;
   check.success = choice === 'roll' ? result >= check.dc : choice === 'pass';
   combatLog(
@@ -285,7 +433,24 @@ export function applyCheckOutcome(state: Campaign, check: CombatCheck, c: Charac
         : check.label === 'Menacing Attack'
           ? 'frightened'
           : null;
-    if (condition)
+    if (check.label === 'Goading Attack')
+      addCondition(
+        state,
+        c.id,
+        'domain',
+        check.label,
+        check.maneuverSourceId,
+        null,
+        1,
+        null,
+        10,
+        'end',
+        ['goaded'],
+      );
+    else if (check.label === 'Pushing Attack') {
+      const a = state.characters.find((v) => v.id === check.maneuverSourceId);
+      if (a) push(state, a, c, 15);
+    } else if (condition)
       addCondition(
         state,
         c.id,
@@ -296,19 +461,40 @@ export function applyCheckOutcome(state: Campaign, check: CombatCheck, c: Charac
         check.label === 'Menacing Attack' ? 1 : 0,
       );
     else
-      combatLog(
-        state,
-        `${check.label}: save nieudany. DM wybiera upuszczany przedmiot / odepchnięcie do 15 stóp (bez ataków okazyjnych).`,
-        [check.maneuverSourceId, c.id],
-      );
+      combatLog(state, `${check.label}: save nieudany. MG wybiera upuszczany przedmiot.`, [
+        check.maneuverSourceId,
+        c.id,
+      ]);
   }
   if (!check.success && check.kind === 'concentration') {
     const current = state.combat.concentrations.find((e) => e.actorId === c.id);
     if (check.concentrationId === null || current?.id === check.concentrationId)
       endConcentration(state, c.id, 'utracona');
   }
-  if (check.success && check.kind === 'condition')
+  if (check.success && check.kind === 'condition') {
+    const effect = state.combat.effects.find((e) => e.id === check.effectId);
     state.combat.effects = state.combat.effects.filter((e) => e.id !== check.effectId);
+    state.combat.checks = state.combat.checks.filter(
+      (q) => q.effectId !== check.effectId || q.success !== null,
+    );
+    if (
+      effect?.sourceId &&
+      effect.concentrationId &&
+      effect.tags.includes('release-save') &&
+      !state.combat.effects.some(
+        (e) => e.concentrationId === effect.concentrationId && e.saveAbility,
+      )
+    )
+      endConcentration(state, effect.sourceId, 'udana obrona');
+  }
+  finishSteps(state);
+}
+export function spendDeathWard(s: Campaign, c: Character) {
+  const ward = s.combat.effects.find((e) => e.actorId === c.id && e.tags.includes('ward-death'));
+  if (!ward) return false;
+  s.combat.effects = s.combat.effects.filter((e) => e !== ward);
+  combatLog(s, c.name + ' · zużyto ochronę przed śmiercią', [c.id]);
+  return true;
 }
 export function receiveDamage(
   state: Campaign,
@@ -317,14 +503,40 @@ export function receiveDamage(
   d20 = () => randomInt(1, 21),
   type = '',
   critical = false,
+  magical = false,
+  wardChecked = false,
+  spellDamage = false,
 ) {
-  const adjusted = type ? damageAdjustment(c, amount, type) : { amount, reason: '' };
+  if (!wardChecked) amount = absorbWard(state, c, amount);
+  const adjusted = type
+    ? damageAdjustment(
+        c,
+        amount,
+        type,
+        magical,
+        false,
+        resistOrigin(state, c, type),
+        wildVulnerability(state, c, type),
+      )
+    : { amount, reason: '' };
   if (adjusted.reason)
     combatLog(state, `${c.name}: ${amount} → ${adjusted.amount} obrażeń · ${adjusted.reason}.`, [
       c.id,
     ]);
+  if (adjusted.amount > 0) for (const i of wards(c, 'displace')) wardPool(i).hit = true;
+  if (adjusted.amount > 0)
+    state.combat.effects = state.combat.effects.filter(
+      (e) =>
+        e.actorId !== c.id ||
+        (!e.tags.includes('domain-gaze') &&
+          !e.tags.includes('domain-charm') &&
+          !e.tags.includes('suggestion') &&
+          !e.tags.includes('power-awaken') &&
+          !e.tags.includes('dose-animal-friend')),
+    );
   const damage = Math.max(0, Math.floor(adjusted.amount)),
     absorbed = Math.min(c.hp.temp, damage);
+  if (damage) breakIndifference(state, c, spellDamage);
   if (
     damage > 0 &&
     state.combat.effects.some((e) => e.actorId === c.id && e.tags.includes('magical-sleep'))
@@ -334,24 +546,99 @@ export function receiveDamage(
     );
     combatLog(state, `${c.name}: magiczny sen przerwany przez obrażenia.`, [c.id]);
   }
+  if (damage)
+    state.combat.effects = state.combat.effects.filter(
+      (e) => e.actorId !== c.id || !e.tags.includes('break-damage'),
+    );
+  if (damage && damageKey(type) === 'cold' && domainPower(c, 'freezeBody'))
+    c.turnUses.frozen = state.combat.currentId === c.id ? 'current' : 'next';
+  if (damage && domainPower(c, 'mistEscape'))
+    c.arcana.escape = state.combat.round + ':' + state.combat.currentId;
+  if (damage)
+    for (const e of state.combat.effects.filter(
+      (e) => e.actorId === c.id && e.tags.includes('domain-delirium'),
+    ))
+      if (e.sourceId) endConcentration(state, e.sourceId);
   const formAbsorbed = c.wildShape ? Math.min(c.wildShape.hp, damage - absorbed) : 0;
   if (c.wildShape) {
+    const endure =
+      c.wildShape.formId === 'giant-boar' &&
+      formAbsorbed === c.wildShape.hp &&
+      damage - absorbed <= 10 &&
+      !c.turnUses.boarEndure;
     c.wildShape.hp -= formAbsorbed;
-    if (c.wildShape.hp <= 0) revertShape(c);
+    if (endure) {
+      c.wildShape.hp = 1;
+      c.turnUses.boarEndure = 'used';
+      combatLog(state, 'Wytrwałość · forma zachowuje 1 PŻ', [c.id]);
+    }
+    if (c.wildShape.hp <= 0) {
+      const source = c.wildShape.itemSource;
+      revertShape(c, state);
+      if (
+        source &&
+        state.combat.concentrations.some(
+          (x) => x.actorId === c.id && x.tags?.includes('bond:' + source),
+        )
+      )
+        endConcentration(state, c.id);
+    }
   }
   const atZero = c.hp.current === 0,
-    effective = damage - absorbed - formAbsorbed;
+    effective = c.wildShape ? 0 : damage - absorbed - formAbsorbed;
   if (atZero && damage > 0 && c.lifeState !== 'dead' && !c.familiar) {
     c.deathSaves.stable = false;
     c.deathSaves.failures = Math.min(3, c.deathSaves.failures + (critical ? 2 : 1));
   }
   const massive = effective - c.hp.current >= c.hp.max;
   c.hp.temp -= absorbed;
-  c.hp.current = Math.max(0, c.hp.current - (damage - absorbed - formAbsorbed));
+  const survives =
+    !atZero &&
+    effective >= c.hp.current &&
+    (spendDeathWard(state, c) || (!massive && autoPower(state, c, 'sentinelLife')));
+  c.hp.current = survives ? 1 : Math.max(0, c.hp.current - effective);
   c.revision++;
+  if (!c.hp.current)
+    state.combat.effects = state.combat.effects.filter(
+      (e) => e.actorId !== c.id || !e.tags.includes('domain-vow'),
+    );
   if (damage > 0) c.rage.damaged = true;
   if (c.hp.current === 0) {
-    c.rage.active = false;
+    if (c.summon?.wildGuest || domainPower(c, 'disintegrateBody')) {
+      combatLog(
+        state,
+        c.name + ' · ' + (domainPower(c, 'disintegrateBody') ? 'rozpad' : 'koniec przywołania'),
+        [c.id],
+      );
+      if (c.summon) {
+        removeSummon(state, c.id);
+        return;
+      }
+      c.lifeState = 'dead';
+      c.weapons = [];
+      c.inventory = [];
+    }
+    if (c.summon?.projection) {
+      breakProjection(state, c);
+      return;
+    }
+    projectionTick(state, c, true);
+    if (c.summon?.itemSource) {
+      const link = c.summon;
+      const owner = state.characters.find((x) => x.id === link.parentId);
+      if (
+        owner?.inventory.some((i) => i.id === link.itemSource && i.calling?.bond) ||
+        link.itemSource?.startsWith('elemental:') ||
+        link.itemSource === 'unbound'
+      ) {
+        if (link.expiresOn === 'concentration' || link.itemSource?.startsWith('elemental:'))
+          endConcentration(state, link.parentId);
+        if (state.characters.includes(c)) removeSummon(state, c.id);
+        return;
+      }
+    }
+    interruptRegrowth(c);
+    endRage(c);
     endConcentration(state, c.id, 'utracona przy 0 HP');
     const token = state.scene.tokens.find((t) => t.id === c.id);
     c.lifeState =
@@ -369,8 +656,41 @@ export function receiveDamage(
       addCondition(state, c.id, 'unconscious', '0 HP');
     return;
   }
+  if (damage > 0)
+    for (const e of state.combat.effects.filter(
+      (e) =>
+        e.actorId === c.id &&
+        e.saveAbility &&
+        (e.tags.includes('hurt-save') || e.tags.includes('hurt-adv')),
+    )) {
+      const adv = e.tags.includes('hurt-adv');
+      addCheck(state, {
+        actorId: c.id,
+        kind: 'condition',
+        ability: e.saveAbility!,
+        dc: e.dc,
+        label: e.label + ' · po obrażeniach' + (adv ? ' · ułatwienie' : ''),
+        entryId: null,
+        effectId: e.id,
+        concentrationId: e.concentrationId,
+        condition: e.condition,
+        spell: true,
+        advantage: adv,
+      });
+      combatLog(
+        state,
+        c.name +
+          ' · dodatkowa obrona ' +
+          e.saveAbility!.toUpperCase() +
+          ' ST ' +
+          e.dc +
+          (adv ? ' z ułatwieniem' : ''),
+        [c.id],
+      );
+    }
   if (damage > 0 && c.concentration) {
     const concentration = state.combat.concentrations.find((e) => e.actorId === c.id);
+    if (concentration?.tags?.includes('focused-conjuration') && domainPower(c, 'focused')) return;
     const check = addCheck(state, {
       actorId: c.id,
       kind: 'concentration',
@@ -396,10 +716,19 @@ export function receiveDamage(
         d20,
       );
   }
+  finishSteps(state);
   state.combat.revision++;
 }
-export function receiveHealing(state: Campaign, c: Character, amount: number) {
-  if (hasEffect(state.combat, c.id, 'healingBlocked', c)) {
+export function receiveHealing(state: Campaign, c: Character, amount: number, elapsedRounds = 0) {
+  const combat = elapsedRounds
+    ? {
+        ...state.combat,
+        effects: state.combat.effects.filter(
+          (e) => e.expiresRound === null || e.expiresRound > state.combat.round + elapsedRounds,
+        ),
+      }
+    : state.combat;
+  if (hasEffect(combat, c.id, 'healingBlocked', c)) {
     combatLog(state, `${c.name}: Chill Touch blokuje odzyskanie HP.`, [c.id]);
     return;
   }
@@ -410,7 +739,10 @@ export function receiveHealing(state: Campaign, c: Character, amount: number) {
     c.revision++;
     return;
   }
-  c.hp.current = Math.min(c.hp.max, c.hp.current + Math.max(0, amount));
+  c.hp.current = Math.max(
+    c.hp.current,
+    Math.min(c.hp.max - (c.hp.restOnly ?? 0), c.hp.current + Math.max(0, amount)),
+  );
   c.revision++;
   if (c.hp.current > 0) {
     c.lifeState = 'alive';
@@ -428,6 +760,20 @@ export function consumeAction(
   spell?: Spell,
   attackCount?: number,
 ) {
+  if (state.combat.legendaryPause) throw new RuleError('Trwa okno akcji legendarnych.');
+  if (c.plane) throw new RuleError('Postać jest na innym planie.');
+  if (
+    cost === 'reaction' &&
+    state.combat.effects.some((e) => e.actorId === c.id && e.tags.includes('turn-away'))
+  )
+    throw new RuleError('Odpędzona istota nie może reagować.');
+  if (
+    cost === 'reaction' &&
+    state.combat.effects.some(
+      (e) => e.actorId === c.id && e.tags.some((t) => t.startsWith('confusion-')),
+    )
+  )
+    throw new RuleError('Confusion blokuje reakcje.');
   if (cost === 'reaction' && hasEffect(state.combat, c.id, 'shocked', c))
     throw new RuleError('Shocking Grasp blokuje reakcje do początku następnej tury rzucającego.');
   if (c.familiar?.dismissed) throw new RuleError('Schowany familiar nie może wykonywać akcji.');
@@ -458,6 +804,16 @@ export function consumeAction(
     )
   )
     throw new RuleError('Najpierw rozlicz otwarte okno reakcji.');
+  if (
+    c.turnUses.extraAction &&
+    state.combat.currentId === c.id &&
+    (cost === 'action' || (cost === 'weapon' && !actor.attacks))
+  ) {
+    delete c.turnUses.extraAction;
+    actor.action = true;
+    actor.attackAction = false;
+    actor.attacks = c.attacksPerAction;
+  }
   if (spell && state.combat.currentId === c.id) {
     if (cost === 'bonus' && actor.incompatibleSpell)
       throw new RuleError(
@@ -515,6 +871,8 @@ export function consumeAction(
 }
 export function movementAllowed(state: Campaign, id: string) {
   if (!state.combat.active) return;
+  if (state.combat.effects.some((e) => e.actorId === id && e.tags.includes('confused-still')))
+    throw new RuleError('Confusion blokuje ruch.');
   if (state.combat.pendingMovement) throw new RuleError('Najpierw rozlicz ataki okazyjne na ruch.');
   if (state.combat.phase === 'initiative') throw new RuleError('Najpierw zatwierdź inicjatywę.');
   if (state.combat.currentId !== id)
@@ -531,6 +889,7 @@ export function movementAllowed(state: Campaign, id: string) {
   const c = state.characters.find((c) => c.id === id);
   if (
     !c ||
+    c.plane ||
     c.hp.current === 0 ||
     isIncapacitated(state, id) ||
     state.combat.effects.some(
@@ -542,6 +901,26 @@ export function movementAllowed(state: Campaign, id: string) {
   )
     throw new RuleError('Stan jednostki uniemożliwia ruch.');
 }
+export function checkIce(state: Campaign, c: Character, dc: number, d20 = () => randomInt(1, 21)) {
+  if (!dc || !c.hp.current || hasTravel(c, 'snow') || hasEffect(state.combat, c.id, 'prone'))
+    return;
+  const rolls = Number(c.domainTargets.fatigue) > 0 ? [d20(), d20()] : [d20()],
+    bonus = skillBonus(c, 'acrobatics'),
+    result = Math.min(...rolls) + bonus;
+  const fell = result < dc && addCondition(state, c.id, 'prone', 'Poślizg na lodzie');
+  combatLog(
+    state,
+    c.name + ' · Lód · Akrobatyka ' + result + ' / ST ' + dc + (fell ? ' · upadek' : ''),
+    [c.id],
+    {
+      label: 'Lód',
+      mode: rolls.length > 1 ? 'disadvantage' : 'normal',
+      bonus,
+      dice: rolls,
+      result,
+    },
+  );
+}
 export function spendMovement(
   state: Campaign,
   id: string,
@@ -550,6 +929,87 @@ export function spendMovement(
 ) {
   const c = state.characters.find((c) => c.id === id),
     actor = state.combat.actors.find((a) => a.id === id);
+  if (c && state.combat.active && state.combat.currentId === id) {
+    const entry = bindingEntry(state, c, from, to);
+    if (entry) Object.assign(to, entry);
+  }
+  if (state.combat.legendaryPause) throw new RuleError('Trwa okno akcji legendarnych.');
+  if (c?.plane) throw new RuleError('Postać znajduje się na innym planie.');
+  if (
+    crossesWall(
+      state,
+      from,
+      to,
+      !!c && !!domainPower(c, 'stoneGlide'),
+      !!c && !!domainPower(c, 'fluidBody'),
+    )
+  )
+    throw new RuleError('Ściana lub przeszkoda blokuje przejście.');
+  for (const obj of state.characters) {
+    if (
+      state.combat.effects.some(
+        (e) => e.actorId === id && ['gas', 'ethereal'].includes(e.dose?.kind ?? ''),
+      ) ||
+      obj.id === id ||
+      obj.creatureType !== 'object' ||
+      (obj.objectOpen !== false &&
+        !state.scene.tokens.some((t) => t.id === obj.id && t.cuts?.length)) ||
+      obj.remains === 'dust' ||
+      (c && domainPower(c, 'fluidBody') && characterTags(obj).includes('gap-1-inch')) ||
+      (c &&
+        domainPower(c, 'stoneGlide') &&
+        characterTags(obj).some((t) => ['natural-earth', 'natural-stone'].includes(t)))
+    )
+      continue;
+    const t = state.scene.tokens.find((t) => t.id === obj.id);
+    if (!t || inPassage(state, t)) continue;
+    if (t.cuts?.length || obj.size === 'huge' || obj.size === 'gargantuan') {
+      if (
+        solidHit(
+          t,
+          obj.size === 'gargantuan' ? 4 : 3,
+          t.cuts ?? [],
+          state.scene.grid.size,
+          from,
+          to,
+          Math.max(0, (state.scene.tokens.find((x) => x.id === id)?.footprint ?? 1) / 2 - 0.00001),
+        )
+      )
+        throw new RuleError('Obiekt blokuje przejście.');
+      continue;
+    }
+    const dx = to.x - from.x,
+      dy = to.y - from.y;
+    const f = Math.min(1, ((t.x - from.x) * dx + (t.y - from.y) * dy) / (dx * dx + dy * dy));
+    if (
+      f > 0 &&
+      Math.hypot(t.x - from.x - f * dx, t.y - from.y - f * dy) < state.scene.grid.size / 2
+    )
+      throw new RuleError('Obiekt blokuje przejście.');
+  }
+  if (c) {
+    const g = c.terrain?.surface,
+      f = airGear(c);
+    if (c.terrain?.descending) throw new RuleError('Trwa opadanie.');
+    if (f?.flags.includes('levitate') && (from.x !== to.x || from.y !== to.y) && g !== 'climb')
+      throw new RuleError(
+        'Lewitacja pozwala tylko na ruch pionowy. Wybierz wspinaczkę przy ścianie.',
+      );
+    if (
+      !c.flight.active &&
+      !c.jumpMode &&
+      !state.scene.tokens.find((t) => t.id === id)?.naturalFlight
+    ) {
+      if (
+        (g === 'wall' || g === 'slick') &&
+        !modes(c).some(
+          (p) => p.flags.includes('walls') && (g !== 'slick' || !p.flags.includes('dry')),
+        )
+      )
+        throw new RuleError('Brak przyczepności na tej powierzchni.');
+      if (g === 'liquid' && !hasTravel(c, 'water')) throw new RuleError('Brak chodu po cieczy.');
+    }
+  }
   if (c?.jumpMode) {
     const runup = !c.jumpMode.standing;
     if (runup && state.combat.active && (actor?.walked ?? 0) < 10)
@@ -558,23 +1018,63 @@ export function spendMovement(
       abilityScore(c, 'str') *
       (runup ? 1 : 0.5) *
       (actor?.windStep ? 2 : 1) *
-      Math.max(1, bonusTotal(c, 'jumpMultiplier'));
+      Math.max(hasEffect(state.combat, c.id, 'jumpSpell') ? 3 : 1, bonusTotal(c, 'jumpMultiplier'));
     if (feetDistance(from, to, state.scene.grid.size) > maximum + 0.01)
       throw new RuleError(`Skok w dal: maksymalnie ${maximum} stóp.`);
   }
-  if (!state.combat.active) return;
+  if (!state.combat.active) {
+    if (c) pulseSteps(state, c, 'enter', undefined, { from, to });
+    if (c)
+      checkIce(
+        state,
+        c,
+        movementTrace(
+          state.scene,
+          state.combat,
+          from,
+          to,
+          c.flight.active ||
+            !!c.jumpMode ||
+            !!state.scene.tokens.find((t) => t.id === id)?.naturalFlight,
+        ).slipDC,
+      );
+    if (c)
+      creatureMove(
+        state,
+        c,
+        from,
+        to,
+        (n) => randomInt(1, n + 1),
+        c.flight.active ||
+          !!c.jumpMode ||
+          !!state.scene.tokens.find((t) => t.id === id)?.naturalFlight,
+      );
+    return;
+  }
   movementAllowed(state, id);
   if (!c || !actor) throw new RuleError('Brak jednostki.');
+  for (const e of state.combat.effects.filter(
+    (e) => e.actorId === id && e.tags.includes('turn-away'),
+  )) {
+    const src = state.scene.tokens.find((t) => t.id === e.sourceId);
+    if (
+      src &&
+      feetDistance(src, to, state.scene.grid.size) <
+        feetDistance(src, from, state.scene.grid.size) - 0.01
+    )
+      throw new RuleError('Odpędzenie · nie możesz podejść do źródła.');
+  }
   const airborne =
     c.flight.active || !!state.scene.tokens.find((t) => t.id === id)?.naturalFlight || !!c.jumpMode;
-  const trace = movementTrace(
-    state.scene,
-    state.combat,
-    from,
-    to,
-    airborne,
-    effectiveFeatures(c).some((f) => f.freeAction),
-  );
+  const trace = route(state.scene, state.combat, c, from, to, airborne);
+  if (state.combat.active && c)
+    pulseOaths(
+      state,
+      c,
+      () => randomInt(1, 21),
+      (n) => randomInt(1, n + 1),
+      { from, to },
+    );
   if (actor.moved + trace.cost > movementBudget(c, state.combat) + 0.01)
     throw new RuleError('Za mało ruchu w tej turze (uwzględniono trudny teren).');
   actor.moved += trace.cost;
@@ -597,6 +1097,14 @@ export function applyMovementZones(
   airborne?: boolean,
 ) {
   const c = state.characters.find((c) => c.id === id)!;
+  if (c) creatureMove(state, c, from, to, (n) => randomInt(1, n + 1), airborne);
+  if (
+    !airborne &&
+    state.combat.zones.some(
+      (z) => z.spellId === 'dose-grease' && !areaContains(z.area, from, state.scene.grid.size),
+    )
+  )
+    greaseCheck(state, c, to);
   const trace = movementTrace(
     state.scene,
     state.combat,
@@ -604,6 +1112,8 @@ export function applyMovementZones(
     to,
     airborne ?? (c.flight.active || !!state.scene.tokens.find((t) => t.id === id)?.naturalFlight),
   );
+  if (c) pulseSteps(state, c, 'enter', undefined, { from, to });
+  if (c) checkIce(state, c, trace.slipDC);
   state.combat.zoneTravel ??= [];
   for (const zone of trace.zones) {
     let travel = state.combat.zoneTravel.find((t) => t.actorId === id && t.zoneId === zone.id);
@@ -617,7 +1127,7 @@ export function applyMovementZones(
     if (steps) {
       const dice = Array.from({ length: steps * 2 }, () => randomInt(1, 5)),
         raw = dice.reduce((a, b) => a + b, 0),
-        adjusted = damageAdjustment(c, raw, 'piercing', true);
+        adjusted = damageAdjustment(c, raw, 'piercing', true, false, aura(state, c, 'wardAura'));
       combatLog(
         state,
         `${c.name}: Spike Growth, ${steps * 5} stóp przez kolce; ${adjusted.amount} kłutych.`,
@@ -648,7 +1158,9 @@ export function spellTargets(
   angle: number,
   deliveryId?: string,
 ) {
-  const origin = state.scene.tokens.find((t) => t.id === (deliveryId || c.id));
+  const origin =
+    illusionOrigin(state, c.id, deliveryId ?? '') ??
+    state.scene.tokens.find((t) => t.id === (deliveryId || c.id));
   if (!origin) throw new RuleError('Brak tokena rzucającego.');
   const t = spell.targeting;
   let area: Area | null = null;
@@ -679,7 +1191,10 @@ export function spellTargets(
       shape: t.shape,
       sizeFeet: Math.min(1000, t.sizeFeet + Math.max(0, slot - spell.level) * t.extraSizePerSlot),
       widthFeet: t.widthFeet,
+      heightFeet: t.heightFeet,
+      ring: t.ring,
     };
+    area = forwardArea(area, t, state.scene.grid.size);
   } else if (ids.length < 1 || ids.length > targetCount(t, spell.level, slot, c.level))
     throw new RuleError('Nieprawidłowa liczba celów dla tego poziomu zaklęcia.');
   if (!spell.separateAttacks && new Set(ids).size !== ids.length)
@@ -691,7 +1206,9 @@ export function spellTargets(
     if (
       !target ||
       !state.characters.some((e) => e.id === id) ||
-      (person.role !== 'dm' && target.ownerId !== person.id && !fogReveals(state.scene, target))
+      (person.role !== 'dm' &&
+        target.ownerId !== person.id &&
+        !playerSees(state, person.id, target))
     )
       throw new RuleError('Cel nie ma karty jednostki lub nie jest widoczny.');
     if (
@@ -701,6 +1218,15 @@ export function spellTargets(
           feetDistance(origin, target, state.scene.grid.size) > t.rangeFeet + 0.01
     )
       throw new RuleError('Cel jest poza zasięgiem lub obszarem.');
+  }
+  if (t.clusterFeet && ids.length > 1) {
+    const tokens = state.scene.tokens.filter((x) => ids.includes(x.id));
+    if (
+      tokens.some((a) =>
+        tokens.some((b) => feetDistance(a, b, state.scene.grid.size) > t.clusterFeet! + 0.01),
+      )
+    )
+      throw new RuleError('Cele muszą być w odległości do ' + t.clusterFeet + ' stóp od siebie.');
   }
   return area;
 }
@@ -717,11 +1243,51 @@ export function addCondition(
   timing: 'start' | 'end' = 'end',
   tags: string[] = [],
 ) {
+  if (
+    condition === 'invisible' &&
+    state.combat.effects.some((e) => e.actorId === id && e.tags.includes('branded'))
+  )
+    return false;
+  if (
+    ['charmed', 'frightened'].includes(condition) &&
+    protectedTypes.includes(state.characters.find((c) => c.id === sourceId)?.creatureType ?? '') &&
+    state.combat.effects.some(
+      (e) => e.actorId === id && e.tags.includes('power-protection-from-evil-and-good'),
+    )
+  )
+    return false;
+  const guarded = state.characters.find((v) => v.id === id);
+  if (
+    guarded &&
+    ((condition === 'charmed' && aura(state, guarded, 'devotionAura')) ||
+      (['charmed', 'frightened'].includes(condition) &&
+        pure(
+          guarded,
+          state.characters.find((a) => a.id === sourceId),
+        )))
+  )
+    return false;
   if (state.combat.effects.length >= 150) throw new RuleError('Limit 150 aktywnych stanów.');
   const c = state.characters.find((c) => c.id === id),
     immunity = c
       ? immunityReason(c, condition, [...tags, ...(concentrationId ? ['spell-effect'] : [])])
       : null;
+  if (
+    c &&
+    condition === 'restrained' &&
+    hasTravel(c, 'web') &&
+    (tags.includes('web') ||
+      state.combat.concentrations.some((k) => k.id === concentrationId && k.spellId === 'web'))
+  )
+    return false;
+  if (
+    c &&
+    condition === 'charmed' &&
+    domainPower(c, 'natureWard') &&
+    state.characters.some((a) => a.id === sourceId && ['fey', 'elemental'].includes(a.creatureType))
+  )
+    return false;
+  if (c?.summon?.projection) return false;
   if (immunity) {
     combatLog(state, `${c!.name}: nie można nałożyć stanu — ${immunity}.`, [id]);
     return false;
@@ -739,17 +1305,31 @@ export function addCondition(
     tags,
     expiresRound: duration ? state.combat.round + duration : null,
   });
-  if (condition === 'unconscious' && c?.wildShape) revertShape(c);
+  if (
+    c &&
+    isIncapacitated(state, c.id) &&
+    state.characters.some((e) => e.summon?.projection && e.summon.parentId === id)
+  )
+    projectionTick(state, c, true);
+  if (condition === 'charmed' && tags.includes('disable-charm'))
+    addCondition(
+      state,
+      id,
+      'incapacitated',
+      label,
+      sourceId,
+      concentrationId,
+      duration,
+      null,
+      dc,
+      timing,
+      ['spell-effect', ...(tags.includes('break-damage') ? ['break-damage'] : [])],
+    );
+  if (condition === 'prone' && c && domainPower(c, 'overturn'))
+    addCondition(state, id, 'incapacitated', 'Odwrócony na grzbiet', id, null, 0, null, 10, 'end', [
+      'overturned',
+    ]);
+  if (condition === 'unconscious' && c?.wildShape) revertShape(c, state);
   if (disabledConditions.includes(condition)) endConcentration(state, id, 'utracona przez stan');
   return true;
 }
-export const castExtrasSchema = z.object({
-  targetIds: z.array(z.string().max(80)).max(40).default([]),
-  point: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(),
-  angle: z
-    .number()
-    .min(-Math.PI * 2)
-    .max(Math.PI * 2)
-    .default(0),
-  combatRevision: z.number().int().optional(),
-});

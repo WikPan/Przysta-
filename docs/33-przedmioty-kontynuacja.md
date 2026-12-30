@@ -14,7 +14,7 @@ Wyposażenie kamienia oznacza orbitowanie. Koszt akcji, przechwycenie i obrażen
 - Gotowe: Periapt of Wound Closure — stabilizacja i podwojenie leczenia kośćmi wytrzymałości.
 - Gotowe: Ring of Free Action — ograniczenia ruchu i magia powodująca restrained/paralyzed.
 - Gotowe: Ring of Mind Shielding — tagowane oddziaływania mentalne, zgody, widoczność i przechowywanie duszy.
-- Ioun Awareness, Sustenance, Regeneration: potrzebują odpowiednio modelu zaskoczenia, potrzeb oraz zegara świata.
+- Ioun Awareness i Sustenance potrzebują odpowiednio modelu zaskoczenia i potrzeb.
 - Gotowe dla bonusów i cech katalogowych: aktywne kopie o tym samym magicItemId nie sumują swoich korzyści. Działa pierwsza aktywna kopia. Różne przedmioty (np. płaszcz ochrony i Ioun Protection) nadal łączą premie. Klątwy zachowują własny cykl życia; aktywne zdolności i pule użyć pozostają niezależne.
 
 Dane zasad: https://5e.d20srd.org/srd/magicItems/magicItemsAToZ.htm#iounStone
@@ -44,3 +44,23 @@ Panel pierścienia zapisuje zgodę każdego nadawcy, widoczność samego przedmi
 Weryfikacja: 475/475 testów, w tym 20 nowych scenariuszy pierścieni; build produkcyjny i offline. Testy obejmują rzeczywiste Hold Person, koszt slotu, obrażenia kolców, zgody nadawców, prawa właściciela duszy, zapis i odtworzenie danych.
 
 Testy Chrome: kuźnia zapisuje oba nowe bloki, kontrolki ekwipunku przełączają widoczność i zgody oraz odtwarzają je po przeładowaniu. Poprawiono zawijanie karty przedmiotu przy rozwiniętej osłonie umysłu; test sprawdza szerokość nazwy i brak przepełnienia.
+
+## Regeneracja HP
+
+W Kuźni otwórz Uniwersalne → Regeneracja HP. Wybierz liczbę i jednostkę (HP lub kość) oraz odstęp w minutach. Możesz wykluczyć pochodzenie. Ioun Stone of Regeneration przywraca 15 HP co godzinę. Ring of Regeneration przywraca 1d6 HP co 10 minut. Odrastanie ma osobny licznik dla każdego urazu.
+
+Karta pokazuje czas do kolejnego leczenia. Licznik uwzględnia rundy walki, przesunięcie czasu przez MG oraz odpoczynek danej postaci (60 lub 480 minut). Nie przesuwaj czasu ręcznie po raz drugi za ten sam odpoczynek. Zapis kampanii zachowuje częściowo odliczony czas. Zdjęcie przedmiotu lub przemiana zeruje postęp. Postać musi mieć przynajmniej 1 HP. Pominięte leczenie nie kumuluje się. Wpis w dzienniku podsumowuje odzyskane HP osobno dla każdego efektu.
+
+## Odrastanie i odcięcie
+
+W Kuźni w sekcji Uniwersalne dodaj **Odrastanie**. Wybierz stałą wartość lub jedną kość z dodatkiem i jednostkę czasu (minuty, godziny, dni). Przy kilku źródłach uraz pozostaje przypisany do aktywnego źródła, a przy jego braku gra wybiera pierwsze dostępne. Wzorzec Ring of Regeneration używa 1d6 + 1 dni. Własne przedmioty zapisane wcześniej wymagają dodania bloczka.
+
+MG otwiera kartę postaci i sekcję **Urazy i odrastanie**. Może wpisać utraconą część ciała, zmienić jej nazwę lub usunąć wpis. Zmiana nazwy zachowuje termin. Czas odliczają rundy, odpoczynki i upływ czasu ustawiany przez MG. Utrata ostatniego HP, zdjęcie lub utrata dostrojenia zeruje postęp. Po powrocie do tego samego źródła gra używa poprzedniego wyniku. Na końcu znika wpis urazu i pojawia się komunikat w dzienniku.
+
+W **Efektach po trafieniu** można ustawić warunek **Naturalne 20** oraz osobny dodatkowy rzut k20 z progiem odcięcia. Sword of Sharpness dodaje 4d6 obrażeń ciętych na naturalnym 20 i przy drugim 20 tworzy wpis do nazwania. MG decyduje o konsekwencjach dla walki i fabuły. Warunek **Tylko przeciw istotom** pomija obiekty.
+
+## Światło i cele nieożywione
+
+W Kuźni dodaj **Uniwersalne → Światło**. Podaj promień jasnego światła i dodatkową szerokość półmroku w stopach. Ustaw tryb stały, komendę, akcję albo akcję dodatkową. Po wyposażeniu i wymaganym dostrojeniu przełącznik pojawi się na karcie i w panelu walki. Mapa pokazuje zasięg na ziemi z uwzględnieniem wysokości. Światło nie odkrywa mgły i nie wylicza cieni ścian. W **Efektach po trafieniu** warunek **Gdy przedmiot świeci** uzależnia działanie od tego samego źródła.
+
+Drzwi lub skrzynię dodaj jako jednostkę z KP i HP. Na karcie wybierz typ **Przedmiot / obiekt**. Bloczek **Maksimum przeciw przedmiotom** stosuje najwyższe wyniki podstawowych i dodatkowych kości tej broni. Oddzielne efekty po trafieniu i kości z czarów nadal korzystają z rzutu. Stare kopie broni wymagają dodania bloczków lub ponownego pobrania wzorca.

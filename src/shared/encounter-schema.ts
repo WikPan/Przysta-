@@ -19,7 +19,7 @@ export const compendiumEntrySchema = z.object({
   id: z.string().max(80),
   ownerId: z.string().max(80),
   name: z.string().min(1).max(100),
-  kind: z.enum(['spell', 'item', 'creature', 'map']),
+  kind: z.enum(['spell', 'item', 'creature', 'map', 'races', 'classes']),
   shared: z.boolean().default(false),
   tags: z.array(z.string().max(60)).max(80).default([]),
   data: z.record(z.string(), z.unknown()),

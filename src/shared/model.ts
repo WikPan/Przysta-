@@ -1,4 +1,5 @@
-import { impactSchema } from './combat.js';
+import { strikeInput, strikeRule } from './strikes.js';
+import { areaSchema, stepsSchema, impactSchema } from './combat.js';
 import { personalRequestSchema } from './personal-characters.js';
 import { drawingSchema, shopSchema } from './table-tools.js';
 import { z } from 'zod';
@@ -40,6 +41,17 @@ export const gridSchema = z.object({
 });
 export const roleSchema = z.enum(['dm', 'player']);
 export const tokenSchema = z.object({
+  cuts: z
+    .array(
+      z.object({
+        x: z.number().int().min(0).max(3),
+        y: z.number().int().min(0).max(3),
+        z: z.number().int().min(0).max(3),
+        span: z.number().int().min(1).max(4),
+      }),
+    )
+    .max(64)
+    .optional(),
   id: z.string(),
   name: z.string(),
   subtitle: z.string(),
@@ -59,6 +71,18 @@ export const tokenSchema = z.object({
   altitude: z.number().int().min(0).max(5000).optional(),
   declaredSize: z.enum(['tiny', 'small', 'medium', 'large', 'huge', 'gargantuan']).optional(),
   concentrating: z.boolean().optional(),
+  wardLights: z
+    .array(
+      z.object({
+        x: z.number(),
+        y: z.number(),
+        altitude: z.number().optional(),
+        radius: z.number(),
+      }),
+    )
+    .optional(),
+  auraBonus: z.number().optional(),
+  light: z.object({ bright: z.number(), outer: z.number() }).optional(),
   summoned: z.boolean().optional(),
   vitals: z
     .object({ state: z.enum(['alive', 'unconscious', 'dead']), tempHP: z.number() })
@@ -89,6 +113,7 @@ export const chatSchema = z.object({
   kind: z.enum(['message', 'roll', 'system']),
   text: z.string(),
   actors: z.array(z.string()).optional(),
+  readers: z.array(z.string()).optional(),
   visibility: z.enum(['public', 'dm']).optional(),
   roll: z
     .object({
@@ -108,16 +133,25 @@ export const chatSchema = z.object({
       characterId: z.string(),
       sourceId: z.string(),
       attackTags: z.array(z.string()).optional(),
+      strike: strikeInput
+        .extend({ inactive: z.boolean().optional(), ammo: strikeRule.array().optional() })
+        .optional(),
       sourceType: z.enum(['weapon', 'spell']),
       melee: z.boolean().optional(),
       ignoreHalfCover: z.boolean().optional(),
       ignoreCover: z.boolean().optional(),
       rangeDisadvantage: z.boolean().optional(),
       savageAttacker: z.boolean().optional(),
+      ignition: areaSchema.optional(),
+      sculpted: z.array(z.string()).optional(),
+      overchannel: z.boolean().optional(),
+      originClass: z.string().optional(),
+
       genieWrath: z.boolean().optional(),
       crusherDirection: z.enum(['none', 'north', 'east', 'south', 'west']).optional(),
       sneakAttack: z.boolean().optional(),
-      smiteSlot: z.number().int().min(0).max(5).optional(),
+      smiteSlot: z.number().int().min(0).max(9).optional(),
+      smitePact: z.boolean().optional(),
       empowered: z.boolean().optional(),
       empoweredDiceLeft: z.number().int().min(0).optional(),
       maneuver: z.string().optional(),
@@ -131,6 +165,22 @@ export const chatSchema = z.object({
       ),
       critical: z.boolean(),
       automaticCritical: z.boolean().optional(),
+      utility: z
+        .object({
+          choice: z.string().max(80),
+          count: z.number().int().min(1).max(10),
+          itemId: z.string().max(80),
+        })
+        .optional(),
+      wardAsked: z.array(z.string()).optional(),
+      wardWindow: z.enum(['intercept', 'snare', 'rescue']).optional(),
+      redirected: z.boolean().optional(),
+      reflected: z.boolean().optional(),
+      sourceCreature: z.string().optional(),
+      school: z.string().optional(),
+      singleTargetCast: z.boolean().optional(),
+      maximizedParts: z.number().int().array().optional(),
+      entropic: z.boolean().optional(),
       criticalThreshold: z.number().int().min(18).max(20).optional(),
       pushFeet: z.number().optional(),
       resolved: z.boolean(),
@@ -154,6 +204,7 @@ export const chatSchema = z.object({
       saveAbility: z.enum(['str', 'dex', 'con', 'int', 'wis', 'cha']).optional(),
       dc: z.number().int().optional(),
       resolution: z.enum(['attack', 'save', 'pool', 'healing', 'utility']).optional(),
+      steps: stepsSchema.optional(),
       effectTags: z.array(z.string()).optional(),
       damageByType: z.array(z.object({ type: z.string(), amount: z.number() })).optional(),
       cancelled: z.boolean().optional(),
@@ -213,6 +264,7 @@ export type Person = Pick<Identity, 'id' | 'name' | 'role'> & {
   latencyMs?: number;
 };
 export type Snapshot = {
+  teams?: Record<string, number>;
   campaignName?: string;
   personalLibrary?: boolean;
   personalRequests?: Campaign['personalRequests'];

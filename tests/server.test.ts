@@ -1,3 +1,4 @@
+import { receiveSnapshots } from '../src/shared/snapshot-stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -22,7 +23,7 @@ afterEach(async () => {
   await server?.close();
   await rm(directory, { recursive: true, force: true });
 });
-function connect(credential: string, extra: object = {}) {
+function connect(credential: string, extra: object = {}, observe?: (s: Snapshot) => void) {
   const client = io(address, {
     auth: { credential, ...extra },
     transports: ['websocket'],
@@ -30,6 +31,7 @@ function connect(credential: string, extra: object = {}) {
     reconnection: false,
   });
   client.on('session:probe', (acknowledge: (...args: unknown[]) => void) => acknowledge(999999));
+  if (observe) receiveSnapshots(client, observe);
   clients.push(client);
   return new Promise<{ client: Socket; state: Snapshot }>((resolve, reject) => {
     client.once('session:snapshot', (state) => resolve({ client, state }));
@@ -640,4 +642,245 @@ describe('real Socket.IO sessions', () => {
     const { state } = await connect(credential);
     expect(state.scene.tokens[0]).toMatchObject({ x: 840, y: 504, revision: 50 });
   });
+});
+
+it('keeps six seats synchronized across twelve windows during concurrent chat, movement and reconnect', async () => {
+  const seats = server.engine.state.identities;
+  for (let i = 3; i < 6; i++)
+    seats.push({
+      id: 'player-' + i,
+      name: 'Gracz ' + i,
+      role: 'player',
+      credential: randomUUID().replaceAll('-', '') + randomUUID().slice(0, 8),
+    });
+  const windows = await Promise.all(
+    seats.flatMap((p) => [connect(p.credential), connect(p.credential)]),
+  );
+  const sync = async (client: Socket) => {
+    const result = await request<Snapshot>(client, 'session:sync', {});
+    if (!result.ok) throw Error(result.error);
+    expect(result.data.people.filter((p) => p.online)).toHaveLength(6);
+    return result.data;
+  };
+  await Promise.all(windows.map((w) => sync(w.client)));
+  const times: number[] = [];
+  const move = async () => {
+    const dragId = randomUUID(),
+      tokenId = 'lira',
+      client = windows[2].client;
+    expect((await request(client, 'token:begin', { tokenId, dragId })).ok).toBe(true);
+    expect(
+      (
+        await request(client, 'token:commit', {
+          tokenId,
+          dragId,
+          requestId: randomUUID(),
+          revision: 0,
+          seq: 1,
+          x: 700,
+          y: 600,
+        })
+      ).ok,
+    ).toBe(true);
+  };
+  for (let round = 0; round < 6; round++) {
+    await Promise.all([
+      round === 1 ? move() : Promise.resolve(),
+      ...seats.map(async (p, i) => {
+        const start = performance.now();
+        const result = await request(windows[2 * i + (round % 2)].client, 'chat:message', {
+          requestId: randomUUID(),
+          text: p.name + ' ' + round,
+        });
+        expect(result.ok).toBe(true);
+        times.push(performance.now() - start);
+      }),
+    ]);
+  }
+  windows[3].client.disconnect();
+  await sync(windows[2].client);
+  windows[3] = await connect(seats[1].credential);
+  await Promise.all(
+    windows.map(async (w) => {
+      const snapshot = await sync(w.client);
+      expect(snapshot.chat.filter((m) => m.kind === 'message')).toHaveLength(36);
+      expect(snapshot.scene.tokens.find((t) => t.id === 'lira')).toMatchObject({
+        revision: 1,
+        x: 696,
+        y: 600,
+      });
+    }),
+  );
+  times.sort((a, b) => a - b);
+  console.log(
+    '12 windows, chat ack ms median/p95/max',
+    ...[times[18], times[34], times[35]].map(Math.round),
+  );
+}, 60000);
+
+it('synchronizes five parallel drags with a DM and a second panel per seat in the arena', async () => {
+  const { buildDemo } = await import('../demo/scena');
+  const demo = await buildDemo(directory, true);
+  server.engine.state = demo;
+  const dm = await connect(demo.identities[0].credential);
+  for (const tokenId of ['lin', 'sora', 'ivar']) {
+    const added = await request(dm.client, 'players:command', {
+      kind: 'create',
+      name: 'Gracz ' + tokenId,
+      requestId: randomUUID(),
+    });
+    if (!added.ok) throw Error(added.error);
+    const state = server.engine.state;
+    const owner = state.identities.find((p) => p.name === 'Gracz ' + tokenId)!.id;
+    state.characters.find((c) => c.id === tokenId)!.ownerId = owner;
+    state.scene.tokens.find((t) => t.id === tokenId)!.ownerId = owner;
+  }
+  const seats = server.engine.state.identities;
+  const panels = await Promise.all(seats.map((p) => connect(p.credential)));
+  const movers = await Promise.all(
+    seats.slice(1).map(async (p) => {
+      const { client } = await connect(p.credential);
+      const tokenId = ['lira', 'borin'].includes(p.id) ? p.id : p.name.split(' ')[1];
+      return { client, tokenId };
+    }),
+  );
+  expect(clients).toHaveLength(12);
+  const start = performance.now();
+  for (let round = 0; round < 4; round++) {
+    await Promise.all(
+      movers.map(async ({ client, tokenId }, i) => {
+        const move = { tokenId, dragId: randomUUID() };
+        const begin = await request(client, 'token:begin', move);
+        if (!begin.ok) throw Error(begin.error);
+        const x = 456 + i * 48,
+          y = 360 + 48 * round;
+        for (let seq = 1; seq <= 5; seq++)
+          client.emit('token:preview', { ...move, seq, x, y: y - 5 + seq });
+        const result = await request(client, 'token:commit', {
+          ...move,
+          x,
+          y,
+          revision: round,
+          seq: 6,
+          requestId: randomUUID(),
+        });
+        if (!result.ok) throw Error(result.error);
+      }),
+    );
+  }
+  console.log(
+    'Arena tokens, 20 parallel commits in 4 rounds ms',
+    demo.scene.tokens.length,
+    Math.round(performance.now() - start),
+  );
+  for (const { client } of [dm, ...panels, ...movers]) {
+    const sync = await request<Snapshot>(client, 'session:sync', {});
+    if (!sync.ok) throw Error(sync.error);
+    expect(sync.data.people.filter((p) => p.online)).toHaveLength(6);
+    for (const [i, { tokenId }] of movers.entries())
+      expect(sync.data.scene.tokens.find((t) => t.id === tokenId)).toMatchObject({
+        revision: 4,
+        x: 456 + i * 48,
+        y: 504,
+      });
+  }
+}, 60000);
+
+it('keeps new and legacy views equivalent, including reassignment, hidden tokens and missed updates', async () => {
+  const [dm, lira, borin] = server.engine.state.identities;
+  const host = await connect(dm.credential);
+  const latest: Snapshot[] = [];
+  const peers = await Promise.all(
+    [borin, borin, lira].map((p, i) => connect(p.credential, { delta: 1 }, (s) => (latest[i] = s))),
+  );
+  const old = await connect(borin.credential);
+  const verify = async () => {
+    for (const [i, p] of peers.entries()) {
+      const full = await request<Snapshot>(p.client, 'session:sync', {});
+      if (!full.ok) throw Error(full.error);
+      const stable = (s: Snapshot) => ({ ...s, people: s.people.map((p) => p.id) });
+      await expect.poll(() => stable(latest[i])).toEqual(stable(full.data));
+      expect(latest[i].invites).toBeUndefined();
+      expect(JSON.stringify(latest[i])).not.toContain(dm.credential);
+    }
+  };
+  const prior = latest[0].characters;
+  const legacy = new Promise<Snapshot>((resolve) => old.client.once('session:snapshot', resolve));
+  expect(
+    (await request(host.client, 'chat:message', { requestId: randomUUID(), text: 'test' })).ok,
+  ).toBe(true);
+  expect((await legacy).chat.at(-1)?.text).toBe('test');
+  await verify();
+  expect(latest[0].characters).toBe(prior);
+  // Lose the baseline on just one of the two windows. The next update must repair it.
+  let repairs = 0;
+  peers[0].client.on('session:snapshot', () => repairs++);
+  peers[0].client.prependAny((event, value) => {
+    if (event === 'session:delta' && !repairs) value.base = -1;
+  });
+  expect(
+    (await request(host.client, 'token:visibility', { tokenId: 'kobold-1', visible: false })).ok,
+  ).toBe(true);
+  await verify();
+  expect(repairs).toBe(1);
+  expect(latest[0].scene.tokens.some((t) => t.id === 'kobold-1')).toBe(false);
+  expect(
+    (
+      await request(host.client, 'players:command', {
+        kind: 'assign',
+        requestId: randomUUID(),
+        characterId: 'borin',
+        ownerId: lira.id,
+      })
+    ).ok,
+  ).toBe(true);
+  await verify();
+  expect(latest[0].characters).toHaveLength(0);
+  expect(latest[2].characters.some((c) => c.id === 'borin')).toBe(true);
+});
+
+it('recovers even when a missing delta is followed by a lost resync request', async () => {
+  const [dm, owner] = server.engine.state.identities;
+  const host = await connect(dm.credential);
+  let latest: Snapshot | undefined;
+  const peer = await connect(owner.credential, { delta: 1 }, (s) => (latest = s));
+  let attempts = 0;
+  const remote = server.io.sockets.sockets.get(peer.client.id!)!;
+  remote.use(([event], next) => {
+    if (event === 'session:resync' && ++attempts === 1) return;
+    next();
+  });
+  // Suppress one application message without closing the transport.
+  const drop = (event: string, ...args: unknown[]) => {
+    if (event === 'session:delta') {
+      peer.client.offAny(drop);
+      (args[0] as { base: number }).base = -1;
+    }
+  };
+  peer.client.prependAny(drop);
+  for (const text of ['before', 'after'])
+    expect((await request(host.client, 'chat:message', { text, requestId: randomUUID() })).ok).toBe(
+      true,
+    );
+  await expect.poll(() => latest?.chat.at(-1)?.text, { timeout: 5500 }).toBe('after');
+  expect(attempts).toBe(2);
+  expect(latest?.revision).toBe(server.engine.state.revision);
+});
+
+it('recovers the last update on an idle table when only the heartbeat reveals a gap', async () => {
+  const [dm, owner] = server.engine.state.identities;
+  const host = await connect(dm.credential);
+  let latest: Snapshot | undefined;
+  const peer = await connect(owner.credential, { delta: 1 }, (s) => (latest = s));
+  const remote = server.io.sockets.sockets.get(peer.client.id!)!;
+  const handlers = peer.client.listeners('session:delta').slice();
+  peer.client.off('session:delta');
+  expect(
+    (await request(host.client, 'chat:message', { text: 'idle', requestId: randomUUID() })).ok,
+  ).toBe(true);
+  remote.emit('probe:barrier');
+  await new Promise<void>((resolve) => peer.client.once('probe:barrier', resolve));
+  for (const handler of handlers) peer.client.on('session:delta', handler);
+  expect(latest?.chat.at(-1)?.text).not.toBe('idle');
+  await expect.poll(() => latest?.chat.at(-1)?.text, { timeout: 7500 }).toBe('idle');
 });

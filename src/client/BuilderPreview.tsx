@@ -1,3 +1,5 @@
+import { abilityScore } from '../shared/character-extras';
+import { designFor } from '../shared/designs';
 import { FeatRule } from './FeatRule';
 import { Inspect } from './Inspect';
 import { UserRound, Sparkles, Shield, CheckCircle2 } from 'lucide-react';
@@ -49,7 +51,7 @@ export function BuilderPreview({
         <div>
           <h3>{name.trim() || 'Twój bohater'}</h3>
           <p>
-            {race?.name}
+            {designFor(plan, 'race', plan.raceId)?.name ?? race?.name}
             {subrace ? ` · ${subrace.name}` : ''}
           </p>
           <b>
@@ -71,10 +73,10 @@ export function BuilderPreview({
         {abilities.map((key) => (
           <div key={key}>
             <small>{abilityNames[key]}</small>
-            <b>{scores[key]}</b>
+            <b>{abilityScore(preview, key)}</b>
             <span>
-              {modifier(scores[key]) >= 0 ? '+' : ''}
-              {modifier(scores[key])}
+              {modifier(abilityScore(preview, key)) >= 0 ? '+' : ''}
+              {modifier(abilityScore(preview, key))}
             </span>
           </div>
         ))}
@@ -117,6 +119,17 @@ export function BuilderPreview({
           <Sparkles size={15} /> Cechy klasowe
         </h4>
         <div className="preview-feature-list">
+          {preview.features
+            .filter(
+              (f) =>
+                f.source === 'class' && (f.tags?.includes('subclass') || f.tags?.includes('forge')),
+            )
+            .map((f) => (
+              <span key={f.id} title={f.description}>
+                {f.name}
+                <small>{f.tags?.find((t) => t.startsWith('class-level-'))?.slice(12)}</small>
+              </span>
+            ))}
           {features.map((f, i) => (
             <span key={i} title={`${f.className} · poziom ${f.level}`}>
               {f.name}

@@ -1,3 +1,6 @@
+import { listenToPanel, sendToMap, openPanel, droppedId } from './companion';
+import { creatureCatalog } from '../shared/creature-catalog';
+import { MonitorUp } from 'lucide-react';
 import { MapCalibration } from './MapCalibration';
 import type { MeasureTool } from '../shared/map-measurement';
 import { PartyEquipment } from './PartyEquipment';
@@ -589,8 +592,23 @@ export function App() {
   const [targetPreview, setTargetPreview] = useState<TargetPreview | null>(null);
   const [castConfirm, setCastConfirm] = useState<PlacementSignal | null>(null),
     [targetClick, setTargetClick] = useState<TargetClick | null>(null);
+  const [toast, setToast] = useState('');
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const notify = useCallback((message: string) => {
+    setToast(message);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setToast(''), 4500);
+  }, []);
+
   const beginPlacement = (entry: CreatureEntry, repeat: boolean) => {
+    if (detached) {
+      if (session.snapshot)
+        sendToMap(session.snapshot.me.id, { kind: 'place', id: entry.id, repeat }, notify);
+      return;
+    }
     setPlacement({ entry, repeat });
+    setTool('move');
+    setCreatureOpen(false);
     setView('map');
     setCastIntent(null);
     setTargetPreview(null);
@@ -618,35 +636,66 @@ export function App() {
       notify((e as Error).message);
     }
   };
-  const openIntent = useCallback((value: CastIntent) => {
-    if (new URLSearchParams(location.search).get('detached') === '1' && window.opener) {
-      window.opener.postMessage({ type: 'przystan:cast', value }, location.origin);
-      window.opener.focus();
-      return;
-    }
-    setCastIntent(value);
-    setSelected(value.characterId);
-    setCastPoint(null);
-    setCastConfirm(null);
-    setTargetClick(null);
-    setView('map');
-  }, []);
+  const openIntent = useCallback(
+    (value: CastIntent) => {
+      if (detached) {
+        if (session.snapshot)
+          sendToMap(session.snapshot.me.id, { kind: 'cast', intent: value }, notify);
+        return;
+      }
+      setFogTool(null);
+      setAnnotationTool(null);
+      setPlacement(null);
+      setCreatureOpen(false);
+      setTool('move');
+      setFastOpen(false);
+      setTargetPreview(null);
+      setCastIntent(value);
+      setSelected(value.characterId);
+      setCastPoint(null);
+      setCastConfirm(null);
+      setTargetClick(null);
+      setView('map');
+    },
+    [detached, session.snapshot?.me.id, notify],
+  );
+  const findEntry = (id: string) =>
+    creatureCatalog.find((e) => e.id === id) ??
+    session.snapshot?.compendium?.find((e) => e.id === id);
+  const panelRef = useRef({ session, beginPlacement, openIntent, findEntry });
+  panelRef.current = { session, beginPlacement, openIntent, findEntry };
   useEffect(() => {
-    const receive = (event: MessageEvent) => {
-      const value = event.data?.value;
-      if (
-        event.origin === location.origin &&
-        event.data?.type === 'przystan:cast' &&
-        value &&
-        typeof value.characterId === 'string' &&
-        typeof value.key === 'string' &&
-        ['weapon', 'spell'].includes(value.kind)
-      )
-        openIntent(value);
-    };
-    window.addEventListener('message', receive);
-    return () => window.removeEventListener('message', receive);
-  }, [openIntent]);
+    const id = session.snapshot?.me.id;
+    if (!id || detached) return;
+    return listenToPanel(id, (value) => {
+      const p = panelRef.current,
+        s = p.session.snapshot;
+      if (!s || p.session.status !== 'online' || s.me.id !== id) return false;
+      if (value.kind === 'place' && s.me.role === 'dm') {
+        const e = p.findEntry(value.id);
+        if (!e || e.kind !== 'creature') return false;
+        p.beginPlacement(e, !!value.repeat);
+        return true;
+      }
+      if (value.kind === 'cast') {
+        const v = value.intent;
+        if (
+          !v ||
+          !['weapon', 'spell'].includes(v.kind) ||
+          typeof v.key !== 'string' ||
+          !s.characters.some(
+            (c) =>
+              c.id === v.characterId &&
+              (s.me.role === 'dm' || c.ownerId === id || c.summon?.controllerId === id),
+          )
+        )
+          return false;
+        p.openIntent(v);
+        return true;
+      }
+      return false;
+    });
+  }, [detached, session.snapshot?.me.id]);
   useEffect(() => {
     if (!session.snapshot?.combat.active) {
       setCastIntent(null);
@@ -658,25 +707,34 @@ export function App() {
   const [measureSize, setMeasureSize] = useState(20);
   const [tool, setTool] = useState<MeasureTool>('move');
   const [metrics, setMetrics] = useState({ zoom: 100, fps: 0 });
-  const [toast, setToast] = useState('');
+
   const [tools, setTools] = useState<'dice' | 'settings' | null>(null);
   usePreferences();
   const mapRef = useRef<MapHandle>(null);
+  const snap = session.snapshot;
+  const scout = snap?.characters.find(
+    (v) =>
+      v.ownerId === snap.me.id &&
+      v.summon?.projection &&
+      snap.combat.effects.some(
+        (e) =>
+          e.actorId === v.summon?.parentId &&
+          e.tags.includes('avatar-sight') &&
+          e.tags.includes(v.id),
+      ),
+  )?.id;
+  useEffect(() => {
+    if (scout) mapRef.current?.centerToken(scout);
+  }, [scout]);
   useEffect(() => {
     const snapshot = session.snapshot;
-    if (!snapshot?.combat.currentId) return;
+    if (detached || !snapshot?.combat.currentId) return;
     const active = snapshot.characters.find((c) => c.id === snapshot.combat.currentId);
     if (!active) return;
     if (snapshot.me.role === 'dm' || active.ownerId === snapshot.me.id) {
       setSelected(active.id);
     }
   }, [session.snapshot?.combat.currentId]);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const notify = useCallback((message: string) => {
-    setToast(message);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setToast(''), 4500);
-  }, []);
   const closeDialog = useCallback(() => setDialog(null), []);
   useEffect(
     () => () => {
@@ -732,17 +790,26 @@ export function App() {
   if (detached)
     return (
       <div className={`app-shell detached-sheet ${isDM ? 'dm-mode' : 'player-mode'}`}>
-        <CharacterWorkspace
-          session={session}
-          initialId={selected}
-          tab={view === 'map' || view === 'manager' || view === 'library' ? 'sheet' : view}
-          setTab={setView}
-          back={() => window.close()}
-          notify={notify}
-          onIntent={openIntent}
-          detached
-        />
-        <RollAnimation session={session} />
+        {view === 'library' ? (
+          <LibraryPanel
+            session={session}
+            notify={notify}
+            selected={selected}
+            placeCreature={beginPlacement}
+            detached
+          />
+        ) : (
+          <CharacterWorkspace
+            session={session}
+            initialId={selected}
+            tab={view === 'map' || view === 'manager' ? 'sheet' : view}
+            setTab={setView}
+            back={() => window.close()}
+            notify={notify}
+            onIntent={openIntent}
+            detached
+          />
+        )}
         {toast && (
           <div className="toast" role="status">
             {toast}
@@ -932,6 +999,29 @@ export function App() {
               onClick={() => setView('manager')}
             >
               <Users size={21} />
+            </button>
+            <button
+              aria-label="Drugi ekran"
+              title={isDM ? 'Drugi ekran · potwory' : 'Drugi ekran · księga zaklęć'}
+              disabled={!online}
+              onClick={() =>
+                openPanel(
+                  isDM ? 'library' : 'spells',
+                  isDM
+                    ? selected
+                    : (session.snapshot?.characters.find(
+                        (c) => c.id === selected && c.ownerId === me.id,
+                      )?.id ??
+                        session.snapshot?.characters.find((c) => c.ownerId === me.id)?.id ??
+                        null),
+                  session.credential,
+                  notify,
+                  () => setView('map'),
+                  isDM ? 'creature' : undefined,
+                )
+              }
+            >
+              <MonitorUp size={21} />
             </button>
             <button
               aria-label="Kompendium"
@@ -1129,7 +1219,12 @@ export function App() {
               }}
               onCreatureDrop={(entry, point) => {
                 if (isDM) {
-                  const value = entry as CreatureEntry;
+                  const id = droppedId(entry as { pair?: string; id?: string });
+                  const value = id && findEntry(id);
+                  if (!value || !['map', 'creature'].includes(value.kind)) {
+                    notify('Przeciągnij wzorzec z okna powiązanego z tą mapą.');
+                    return;
+                  }
                   if (value.kind === 'map') void applyMap(value);
                   else void spawnAt(value, point);
                 }
@@ -1159,6 +1254,7 @@ export function App() {
                   session.snapshot.characters
                     .find((c) => c.id === castIntent.characterId)
                     ?.spells.find((s) => s.id === castIntent.key)?.targeting.kind === 'area') ||
+                targetPreview?.cell ||
                 castIntent?.slotSource === 'item'
                   ? setCastPoint
                   : undefined
@@ -1460,6 +1556,9 @@ export function App() {
             session={session}
             notify={notify}
             selected={selected}
+            onDetach={(kind) =>
+              openPanel('library', selected, session.credential, notify, () => setView('map'), kind)
+            }
             placeCreature={beginPlacement}
           />
         )}

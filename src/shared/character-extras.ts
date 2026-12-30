@@ -1,3 +1,10 @@
+import { domainPower } from './domain-powers.js';
+import { designModifiers } from './designs.js';
+import { bondSchema } from './bonds.js';
+import { wardSchema, wardState } from './ward.js';
+import { travelSchema, journey } from './travel.js';
+import { arsenalSchema, chargeState } from './strikes.js';
+import { mixSchema } from './doses.js';
 import { z } from 'zod';
 import { conditionIds, type Condition } from './combat.js';
 import type { Character, Spell, Weapon } from './characters.js';
@@ -31,6 +38,18 @@ export const featureSchema = z.object({
   description: z.string().max(1000),
   enabled: z.boolean(),
   exceptRace: z.string().min(1).max(40).optional(),
+  absorption: z
+    .object({ rate: z.number().int().min(1).max(10), overflow: z.enum(['cap', 'burst', 'reject']) })
+    .optional(),
+  burst: z
+    .object({
+      radius: z.number().int().min(3).max(300),
+      dc: z.number().int().min(1).max(40),
+      escape: z.number().int().min(0).max(100),
+      multiplier: z.number().int().min(1).max(20),
+      type: z.enum(damageTypes),
+    })
+    .optional(),
   darkvision: z
     .object({ feet: z.number().int().min(1).max(1000), mode: z.enum(['minimum', 'add']) })
     .optional(),
@@ -47,10 +66,52 @@ export const featureSchema = z.object({
   damageResistances: z.array(z.enum(damageTypes)).max(13).optional(),
   damageImmunities: z.array(z.enum(damageTypes)).max(13).optional(),
   damageVulnerabilities: z.array(z.enum(damageTypes)).max(13).optional(),
+  light: z
+    .object({
+      alignment: z.enum(['good', 'neutral', 'evil', 'all']).optional(),
+      minutes: z.number().int().min(0).max(1440).optional(),
+      bright: z.number().int().min(0).max(1000),
+      dim: z.number().int().min(0).max(1000),
+      cost: z.enum(['free', 'action', 'bonus', 'always']),
+    })
+    .refine((r) => r.bright + r.dim > 0)
+    .optional(),
+  maximizeObjects: z.boolean().optional(),
   criticalProtection: z.boolean().optional(),
   freeAction: z.boolean().optional(),
   mindShielding: z.boolean().optional(),
   magicMissileImmunity: z.boolean().optional(),
+  regrowth: z
+    .object({
+      unit: z.enum(['minutes', 'hours', 'days']),
+      bonus: z.number().int().min(0).max(1000),
+      sides: z.union([
+        z.literal(0),
+        z.literal(4),
+        z.literal(6),
+        z.literal(8),
+        z.literal(10),
+        z.literal(12),
+        z.literal(20),
+      ]),
+    })
+    .refine((r) => r.sides + r.bonus > 0, 'Czas odrastania musi być dodatni')
+    .optional(),
+  regeneration: z
+    .object({
+      minutes: z.number().int().min(1).max(1440),
+      amount: z.number().int().min(1).max(100),
+      sides: z.union([
+        z.literal(0),
+        z.literal(4),
+        z.literal(6),
+        z.literal(8),
+        z.literal(10),
+        z.literal(12),
+        z.literal(20),
+      ]),
+    })
+    .optional(),
   stabilizeDying: z.boolean().optional(),
   doubleHitDieHealing: z.boolean().optional(),
   magicResistance: z.boolean().optional(),
@@ -71,6 +132,10 @@ export const itemRuleSchema = z.object({
   trigger: z.enum(['weapon', 'spell']),
   frequency: z.enum(['turn', 'own', 'always']),
   criticalOnly: z.boolean(),
+  whileLit: z.boolean().optional(),
+  creaturesOnly: z.boolean().optional(),
+  natural20: z.boolean().optional(),
+  severAt: z.number().int().min(1).max(20).optional(),
   attackTags: ruleTags,
   ownerTags: ruleTags,
   targetTags: ruleTags,
@@ -82,6 +147,15 @@ export const itemRuleSchema = z.object({
 });
 export type ItemRule = z.infer<typeof itemRuleSchema>;
 const forgeSchema = z.object({
+  requiresFocus: z.string().max(80).optional(),
+  tool: z.string().max(60).optional(),
+  action: z.enum(['action', 'bonus', 'free']).optional(),
+  maxLevel: z.number().int().min(1).max(9).optional(),
+  rounds: z.number().int().min(1).max(10000).optional(),
+  areaFeet: z.number().int().min(5).max(1000).optional(),
+  rangeFeet: z.number().int().min(1).max(10000).optional(),
+  target: z.enum(['beast', 'simple-beast', 'object', 'humanoid', 'self', 'aquatic']).optional(),
+  scroll: z.boolean().optional(),
   castLevel: z.number().int().min(1).max(9).optional(),
   ability: z.enum(['str', 'dex', 'con', 'int', 'wis', 'cha']).optional(),
   attack: z.number().int().min(-10).max(30).optional(),
@@ -90,6 +164,10 @@ const forgeSchema = z.object({
   onKill: z.boolean(),
 });
 const poolSchema = z.object({
+  risk: z.number().int().min(1).max(100).optional(),
+  overdraws: z.number().int().min(0).max(100).optional(),
+  empty: z.enum(['mundane', 'lose', 'consume']).optional(),
+  surge: z.string().max(40).optional(),
   max: z.number().int().min(1).max(100),
   remaining: z.number().int().min(0).max(100),
   recharge: rechargeSchema,
@@ -110,6 +188,7 @@ export const relicSchema = z
   .object({
     form: z.string().min(1).max(54),
     template: creatureTemplateSchema.optional(),
+    bond: bondSchema.optional(),
     minutes: z.number().int().min(1).max(1440),
     max: z.number().int().min(1).max(100),
     remaining: z.number().int().min(0).max(100),
@@ -127,6 +206,19 @@ export const curseSchema = z.object({
   note: z.string().max(200),
 });
 export const inventoryItemSchema = z.object({
+  ward: wardSchema.optional(),
+  protection: wardState.optional(),
+  travel: travelSchema.optional(),
+  journey: journey.optional(),
+  reservoir: z
+    .object({ capacity: z.number().int().min(1).max(800), full: z.boolean().default(false) })
+    .optional(),
+  waterPints: z.number().int().min(0).max(80000000).optional(),
+  arsenal: arsenalSchema.optional(),
+  armState: chargeState.optional(),
+  planted: z.object({ x: z.number(), y: z.number() }).optional(),
+  lit: z.boolean().optional(),
+  burnLeft: z.number().int().min(0).max(14400).optional(),
   mindState: z
     .object({
       invisible: z.boolean().default(false),
@@ -168,14 +260,14 @@ export const inventoryItemSchema = z.object({
         key: z.string().min(1).max(80),
         pool: poolSchema.optional(),
         casting: z
-          .object({ baseCost: z.number().int().min(1).max(100), upcast: z.boolean() })
+          .object({ baseCost: z.number().int().min(0).max(100), upcast: z.boolean() })
           .optional(),
         poolKey: z.string().min(1).max(80).optional(),
         config: forgeSchema,
         dc: z.number().int().min(0).max(40).nullable(),
       }),
     )
-    .max(7)
+    .max(31)
     .optional(),
   transformation: relicSchema.optional(),
   calling: relicSchema.optional(),
@@ -204,6 +296,7 @@ export const inventoryItemSchema = z.object({
       'other',
     ])
     .optional(),
+  attuneClasses: z.array(z.string().trim().min(1).max(30)).max(15).optional(),
   requiresAttunement: z.boolean().default(false),
   attuned: z.boolean().default(false),
   description: z.string().max(1000).default(''),
@@ -217,7 +310,7 @@ export const inventoryItemSchema = z.object({
   magicItemId: z.string().max(80).optional(),
   spellDC: z.number().int().min(0).max(40).nullable().default(null),
   chargeCasting: z
-    .object({ baseCost: z.number().int().min(1).max(100), upcast: z.boolean() })
+    .object({ baseCost: z.number().int().min(0).max(100), upcast: z.boolean() })
     .optional(),
   spellStoring: z
     .object({
@@ -258,7 +351,9 @@ export const inventoryItemSchema = z.object({
   tags: z.array(z.string().max(60)).max(80).optional(),
   consumable: z
     .object({
+      mix: mixSchema.optional(),
       kind: z.enum([
+        'mix',
         'healing',
         'temp',
         'flying',
@@ -378,6 +473,20 @@ export function effectiveBonuses(c: Character) {
         requiresTags: undefined,
         scoreCap: undefined,
       })),
+    ...(c.recoveryPenalty
+      ? ['attack', 'spellAttack', 'checks', 'saves', 'initiative'].map((target) => ({
+          id: 'recovery-' + target,
+          label: 'Powrót do życia',
+          target,
+          value: -c.recoveryPenalty!,
+          enabled: true,
+          note: 'Po długim odpoczynku kara maleje o 1.',
+          source: 'Raise Dead',
+          requiresTags: undefined,
+          scoreCap: undefined,
+        }))
+      : []),
+    ...designModifiers(c),
     ...c.modifiers.map((b) => ({ ...b, source: 'Własny bonus' })),
     ...activeBenefitItems(c).flatMap((i) =>
       i.bonuses.map((b) => ({ ...b, source: i.name, sourceId: i.id })),
@@ -518,7 +627,57 @@ export function equipmentHP(c: Character) {
     : (con - base) * c.level;
 }
 export function weaponProficient(c: Character, w: Weapon) {
-  return w.proficient || bonusTotal(c, 'weaponTraining', weaponTags(w)) > 0;
+  return (
+    w.proficient ||
+    (c.proficiencies.weapons.includes('Krótki miecz') && w.baseType === 'shortsword') ||
+    (c.proficiencies.weapons.includes('Prosta') &&
+      (weaponTags(w).includes('simple') ||
+        [
+          'club',
+          'dagger',
+          'greatclub',
+          'handaxe',
+          'javelin',
+          'light-hammer',
+          'mace',
+          'quarterstaff',
+          'sickle',
+          'spear',
+          'light-crossbow',
+          'dart',
+          'shortbow',
+          'sling',
+        ].includes(w.baseType ?? ''))) ||
+    ((!!domainPower(c, 'valorTraining') ||
+      c.proficiencies.weapons.some((v) => v === 'Martial' || v === 'Bojowa')) &&
+      (weaponTags(w).includes('martial') ||
+        [
+          'battleaxe',
+          'flail',
+          'glaive',
+          'greataxe',
+          'greatsword',
+          'halberd',
+          'lance',
+          'longsword',
+          'maul',
+          'morningstar',
+          'pike',
+          'rapier',
+          'scimitar',
+          'shortsword',
+          'trident',
+          'war-pick',
+          'warhammer',
+          'whip',
+          'blowgun',
+          'hand-crossbow',
+          'heavy-crossbow',
+          'longbow',
+          'net',
+        ].includes(w.baseType ?? ''))) ||
+    bonusTotal(c, 'weaponTraining', weaponTags(w)) > 0
+  );
 }
 export function ancestryKey(c: Character) {
   if (c.progression?.raceId) return c.progression.raceId;
@@ -539,6 +698,12 @@ export function darkvisionFeet(c: Character) {
     (c.progression?.subraceId === 'drow' || (!c.progression && /drow/i.test(c.ancestry)))
   )
     floor = 120;
+  if (
+    c.modifiers.some((m) => m.id === 'effect:nightSight') ||
+    c.arcana.eye === 'dark' ||
+    c.arcana.stone === 'dark'
+  )
+    floor = Math.max(floor, 60);
   let extra = 0;
   for (const f of effectiveFeatures(c)) {
     const rule = f.darkvision;
@@ -552,12 +717,49 @@ export function effectiveLanguages(c: Character) {
   return [
     ...new Set([
       ...c.languages,
+      ...c.modifiers.flatMap((m) =>
+        m.id === 'effect:comprehend-languages'
+          ? ['Rozumienie wszystkich języków']
+          : m.id === 'effect:speak-with-animals'
+            ? ['Mowa bestii']
+            : m.id === 'effect:speak-with-plants'
+              ? ['Mowa roślin']
+              : [],
+      ),
       ...effectiveFeatures(c).flatMap((f) => (f.language ? [f.language] : [])),
     ]),
   ];
 }
 export function effectiveFeatures(c: Character) {
+  const shape = c.wildShape?.formId;
+  const elemental = shape?.startsWith('element-')
+    ? featureSchema.parse({
+        id: 'form-element',
+        name: c.wildShape!.name,
+        source: 'class',
+        enabled: true,
+        description: 'Odporności formy',
+        immuneConditions: [
+          'poisoned',
+          'paralyzed',
+          'petrified',
+          'unconscious',
+          ...(shape === 'element-earth' ? [] : ['prone', 'grappled', 'restrained']),
+        ],
+        darkvision: { feet: 60, mode: 'minimum' },
+        damageImmunities: shape === 'element-fire' ? ['poison', 'fire'] : ['poison'],
+        nonmagicalResistances: ['bludgeoning', 'piercing', 'slashing'],
+        damageResistances:
+          shape === 'element-air'
+            ? ['lightning', 'thunder']
+            : shape === 'element-water'
+              ? ['acid']
+              : [],
+        damageVulnerabilities: shape === 'element-earth' ? ['thunder'] : [],
+      })
+    : null;
   return [
+    ...(elemental ? [elemental] : []),
     ...c.inventory
       .filter((i) => itemActive(i) && i.curse?.target === 'vulnerability')
       .map((i) =>
@@ -579,6 +781,7 @@ export function effectiveFeatures(c: Character) {
 }
 export function itemActive(i: InventoryItem) {
   return (
+    !i.planted &&
     i.location === 'equipment' &&
     i.equipped &&
     !i.stowedAt &&
@@ -601,6 +804,18 @@ export const equipmentSlots = [
   ['other', 'Akcesorium'],
 ] as const;
 export function immunityReason(c: Character, condition: Condition | null, tags: string[] = []) {
+  if (
+    tags.includes('disease') &&
+    activeBenefitItems(c).some((i) => i.ward?.flags.includes('disease'))
+  )
+    return 'Ochrona przed chorobą';
+  if (
+    c.rage.active &&
+    condition &&
+    ['charmed', 'frightened'].includes(condition) &&
+    domainPower(c, 'mindless')
+  )
+    return 'Mindless Rage';
   const features = effectiveFeatures(c),
     blocked = features.find(
       (f) =>
@@ -710,8 +925,14 @@ export function conditionSuppressed(
 ) {
   return (
     !!c &&
-    ['slowed', 'restrained', 'paralyzed'].includes(e.condition) &&
-    e.tags.some((t) => ['spell-effect', 'magical'].includes(t)) &&
-    effectiveFeatures(c).some((f) => f.freeAction)
+    (e.tags.some((t) => t.startsWith('calmed:')) ||
+      (c.rage.active &&
+        ['charmed', 'frightened'].includes(e.condition) &&
+        !!domainPower(c, 'mindless')) ||
+      (e.tags.includes('disease') &&
+        activeBenefitItems(c).some((i) => i.ward?.flags.includes('disease'))) ||
+      (['slowed', 'restrained', 'paralyzed'].includes(e.condition) &&
+        e.tags.some((t) => ['spell-effect', 'magical'].includes(t)) &&
+        effectiveFeatures(c).some((f) => f.freeAction)))
   );
 }

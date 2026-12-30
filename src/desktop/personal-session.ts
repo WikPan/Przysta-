@@ -1,3 +1,4 @@
+import { receiveSnapshots } from '../shared/snapshot-stream.js';
 import {
   connectionProblem,
   formatConnectionProblem,
@@ -30,7 +31,7 @@ export class PersonalSession {
   ) {
     const u = new URL(url);
     this.socket = io(u.origin, {
-      auth: { credential: u.searchParams.get('join'), protocol: SESSION_PROTOCOL },
+      auth: { delta: 1, credential: u.searchParams.get('join'), protocol: SESSION_PROTOCOL },
       transports: ['websocket', 'polling'],
       autoConnect: false,
     });
@@ -46,7 +47,7 @@ export class PersonalSession {
       if (this.revoked || this.intentionalClose) return;
       this.status('Połączenie przerwane · oczekiwanie na gospodarza');
     });
-    this.socket.on('session:snapshot', (value: unknown) => {
+    receiveSnapshots(this.socket, (value: unknown) => {
       const parsed = receivedSchema.safeParse(value);
       if (!parsed.success) return;
       const snapshot = parsed.data;

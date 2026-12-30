@@ -1,3 +1,4 @@
+import { grantedInvocations } from '../shared/hit-traits';
 import { ArcaneRecoveryPanel } from './ArcaneRecoveryPanel';
 import { useState } from 'react';
 import { BookOpen, Sparkles, Sword, WandSparkles, PanelRightClose, RotateCcw } from 'lucide-react';
@@ -32,7 +33,7 @@ export function ClassAbilityRibbon({
     [recoveryOpen, setRecoveryOpen] = useState(false);
   const sorcery = c.resources.find((r) => r.id === 'sorcery-points');
   const superiority = c.resources.find((r) => r.id === 'superiority');
-  const invocations = c.progression?.choices.invocations ?? [];
+  const invocations = grantedInvocations(c);
   return (
     <aside
       className={`ability-ribbon ${open ? 'is-open' : ''}`}

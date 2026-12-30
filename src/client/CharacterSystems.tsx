@@ -1,3 +1,8 @@
+import { oathCharges } from '../shared/oaths';
+import { domainPower as classPower } from '../shared/domain-powers';
+import { origins } from '../shared/origins';
+import { DomainPanel } from './DomainPanel';
+import { ClassMeter } from './ClassMeter';
 import { useState } from 'react';
 import { Sparkles, Plus, X, RefreshCw, Wind } from 'lucide-react';
 import type { Character } from '../shared/characters';
@@ -50,6 +55,8 @@ export function CharacterSystems({
         </h2>
         {!compact && <span>Wspólne z kartą, mapą i zapisami</span>}
       </div>
+      {!compact && <DomainPanel key={c.id} c={c} session={session} notify={notify} />}
+      {Number(c.domainTargets.fatigue) > 0 && <p>Frenzy · wyczerpanie {c.domainTargets.fatigue}</p>}
       {c.rage.active && (
         <div className="rage-status">
           <strong>RAGE · aktywny</strong>
@@ -71,17 +78,18 @@ export function CharacterSystems({
       )}
       {!!c.pactSlots.max && (
         <div className="pact-resource">
-          <span>Pact Magic · krąg {c.pactSlots.level}</span>
-          <strong>
-            {c.pactSlots.remaining}/{c.pactSlots.max}
-          </strong>
-          <small>Short / long rest</small>
+          <ClassMeter id="pact" c={c} />
+          <small>Krótki odpoczynek</small>
         </div>
       )}
       {c.resources.map((resource) => (
         <div className={`resource-line ${resource.active ? 'active' : ''}`} key={resource.id}>
           <div>
-            <strong>{resource.name}</strong>
+            {['ki', 'superiority'].includes(resource.id) ? (
+              <ClassMeter c={c} id={resource.id} />
+            ) : (
+              <strong>{resource.name}</strong>
+            )}
             <small>
               {resource.recharge === 'short'
                 ? 'Short rest'
@@ -109,12 +117,20 @@ export function CharacterSystems({
               </details>
             )}
           </div>
-          <b>
-            {resource.remaining}/{resource.max === 999 ? '∞' : resource.max}
-          </b>
-          {resource.id === 'lucky' ? (
+          {['ki', 'superiority'].includes(resource.id) ? (
+            <span />
+          ) : (
+            <b>
+              {resource.remaining}/{resource.max === 999 ? '∞' : resource.max}
+            </b>
+          )}
+          {resource.id === 'bardic-inspiration' ||
+          oathCharges.includes(resource.id) ||
+          origins.some((p) => p.pool === resource.id) ? (
+            <small>Moce klasowe</small>
+          ) : resource.id === 'lucky' ? (
             <small>Przy rzucie</small>
-          ) : resource.id === 'arcane-recovery' ? (
+          ) : ['arcane-recovery', 'natural-recovery'].includes(resource.id) ? (
             <details>
               <summary>Odzyskaj sloty</summary>
               <small>
@@ -122,13 +138,18 @@ export function CharacterSystems({
                   ? 'Zakończ walkę i odpocznij.'
                   : 'Po krótkim odpoczynku'}{' '}
                 · {recovery.reduce((sum, n, i) => sum + n * (i + 1), 0)}/
-                {Math.ceil(classLevel(c, 'wizard') / 2)} kręgów
+                {Math.ceil(
+                  (resource.id === 'natural-recovery'
+                    ? (classPower(c, 'natureRest')?.rank ?? 0)
+                    : classLevel(c, 'wizard')) / 2,
+                )}{' '}
+                kręgów
               </small>
               {c.slots.slice(0, 5).map((slot, i) => (
                 <label key={i}>
                   Krąg {i + 1} ({slot.remaining}/{slot.max})
                   <input
-                    aria-label={`Arcane Recovery krąg ${i + 1}`}
+                    aria-label={`${resource.name} krąg ${i + 1}`}
                     type="number"
                     min={0}
                     max={slot.max - slot.remaining}
@@ -143,10 +164,15 @@ export function CharacterSystems({
                 disabled={
                   busy ||
                   !resource.remaining ||
+                  (resource.id === 'natural-recovery' && !c.turnUses.naturalRecovery) ||
                   session.snapshot?.combat.active ||
                   !recovery.some(Boolean) ||
                   recovery.reduce((sum, n, i) => sum + n * (i + 1), 0) >
-                    Math.ceil(classLevel(c, 'wizard') / 2)
+                    Math.ceil(
+                      (resource.id === 'natural-recovery'
+                        ? (classPower(c, 'natureRest')?.rank ?? 0)
+                        : classLevel(c, 'wizard')) / 2,
+                    )
                 }
                 onClick={async () => {
                   if (

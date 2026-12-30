@@ -1,3 +1,17 @@
+import { forwardArea } from '../shared/combat';
+import { conditionNames } from '../shared/combat';
+import { objectSpells } from '../shared/utility-powers';
+import { castingKey } from '../shared/spell-powers';
+import { canIgnite, cellTarget, supports, type Support, supportFor } from '../shared/spell-zones';
+import { usesBlastInvocations } from '../shared/characters';
+import { attackManeuvers } from '../shared/martial';
+import { schoolKey } from '../shared/spell-schools';
+import { attackFeature, domainPower, illusionOrigin } from '../shared/domain-powers';
+import { grantedInvocations } from '../shared/hit-traits';
+import { wards, energyAvailable } from '../shared/ward-rules';
+import { strikeInput, strikeKinds } from '../shared/strikes';
+import { choices, powerText, summonProfiles } from '../shared/utility-powers';
+import { beastForms } from '../shared/beast-forms';
 import { abilityScore } from '../shared/character-extras.js';
 import { itemActive } from '../shared/character-extras';
 import { applySpellSniper } from '../shared/feat-spells';
@@ -40,6 +54,7 @@ export type TargetPreview = {
   rangeFeet: number;
   targetIds: string[];
   area: Area | null;
+  cell?: boolean;
   valid?: boolean;
 };
 export type PlacementSignal = { seq: number; point: { x: number; y: number } };
@@ -85,34 +100,63 @@ export function CastComposer({
   const baseItem = c.inventory.find((i) => i.id === intent.itemId);
   const castingItem = baseItem && powerItem(baseItem, intent.key),
     storedSpell = storedItemSpell(castingItem, intent.key);
-  const [agonizing, setAgonizing] = useState(true);
+  const [powerCount, setPowerCount] = useState(1);
+  const [igniteCell, setIgniteCell] = useState(false),
+    [support, setSupport] = useState<Support>();
+  const [energyType, setEnergyType] = useState('fire');
+  const [cut, setCut] = useState({ x: 0, y: 0, z: 0 });
+  const [wallId, setWallId] = useState('');
+  const [stepChoices, setStepChoices] = useState<Record<string, string>>({});
+  const [powerChoice, setPowerChoice] = useState('');
+  const [agonizing, setAgonizing] = useState(c.autoTraits.agonizing !== 'off');
   const [beam, setBeam] = useState(0);
-  const [hadarBeam, setHadarBeam] = useState(-1);
+  const [hadarBeam, setHadarBeam] = useState(
+    c.autoTraits.hadar === 'on' &&
+      !intent.repelAll &&
+      !c.turnUses.hadar &&
+      s.combat.currentId === c.id
+      ? -2
+      : -1,
+  );
   const [repelBeams, setRepelBeams] = useState<number[]>(
-    intent.repelAll ? Array.from({ length: 10 }, (_, i) => i) : [],
+    intent.repelAll || c.autoTraits.repel === 'on' ? Array.from({ length: 10 }, (_, i) => i) : [],
   );
   const [maneuver, setManeuver] = useState(intent.maneuver ?? 'none');
-  const [deliveryId, setDeliveryId] = useState('');
+  const [deliveryId, setDeliveryId] = useState(
+    s.combat.opportunities?.find((o) => o.id === intent.opportunityId)?.projectionId ?? '',
+  );
+  const [trample, setTrample] = useState(false);
+  const [unleash, setUnleash] = useState(false);
+  const echoes = s.characters.filter(
+    (e) => e.summon?.projection && e.summon.parentId === c.id && e.hp.current,
+  );
   const [thornPull, setThornPull] = useState(false);
   const [protectedIds, setProtectedIds] = useState<string[]>([]);
-  const origin = deliveryId ? s.scene.tokens.find((t) => t.id === deliveryId) : originalOrigin;
+  const copies = s.combat.effects.filter(
+    (e) => e.actorId === c.id && e.tags.includes('domain-copy'),
+  );
+  const origin =
+    illusionOrigin(s, c.id, deliveryId) ??
+    (deliveryId ? s.scene.tokens.find((t) => t.id === deliveryId) : originalOrigin);
   const [itemSlot, setItemSlot] = useState(
     !!(castingItem?.forge?.slot && !castingItem.charges?.remaining && original?.level),
   );
   const [slot, setSlot] = useState(
-      intent.ritual
-        ? (original?.level ?? 0)
-        : Math.max(
-            original?.level ?? 0,
-            (original?.id.endsWith(':ancestry')
-              ? ancestryCasting(c, original.id)?.level
-              : undefined) ??
-              castingItem?.forge?.castLevel ??
-              intent.slotLevel ??
-              (original?.level && !c.slots[original.level - 1]?.remaining && c.pactSlots.remaining
-                ? c.pactSlots.level
-                : 0),
-          ),
+      original?.id === 'limited-wish'
+        ? original.level
+        : intent.ritual
+          ? (original?.level ?? 0)
+          : Math.max(
+              original?.level ?? 0,
+              (original?.id.endsWith(':ancestry')
+                ? ancestryCasting(c, original.id)?.level
+                : undefined) ??
+                castingItem?.forge?.castLevel ??
+                intent.slotLevel ??
+                (original?.level && !c.slots[original.level - 1]?.remaining && c.pactSlots.remaining
+                  ? c.pactSlots.level
+                  : 0),
+            ),
     ),
     [angle, setAngle] = useState(0),
     [curseItemId, setCurseItemId] = useState(''),
@@ -123,26 +167,37 @@ export function CastComposer({
     [ritual, setRitual] = useState(!!intent.ritual),
     [busy, setBusy] = useState(false),
     [source, setSource] = useState<'spellcasting' | 'pact' | 'item' | 'invocation' | 'ancestry'>(
-      intent.slotSource ??
-        (original?.id.endsWith(':ancestry') ? 'ancestry' : undefined) ??
-        (original && invocationFor(c, original.id) ? 'invocation' : undefined) ??
-        (original?.level && !c.slots[original.level - 1]?.remaining && c.pactSlots.remaining
-          ? 'pact'
-          : 'spellcasting'),
+      original?.id === 'limited-wish'
+        ? 'spellcasting'
+        : (intent.slotSource ??
+            (original?.id.endsWith(':ancestry') ? 'ancestry' : undefined) ??
+            (original && invocationFor(c, original.id) ? 'invocation' : undefined) ??
+            (original?.level && !c.slots[original.level - 1]?.remaining && c.pactSlots.remaining
+              ? 'pact'
+              : 'spellcasting')),
     ),
     [meta, setMeta] = useState<Metamagic>(intent.metamagic ?? 'none'),
     [reactionTo, setReactionTo] = useState(intent.reactionTo ?? '');
   const spell = useMemo(() => {
     if (!original) return undefined;
     const result = structuredClone(original);
-    result.id = result.canonicalId ?? result.id;
-    if (result.id === 'eldritch-blast') {
-      if (c.progression?.choices.invocations?.includes('Eldritch Spear'))
-        result.targeting.rangeFeet = 300;
-      if (agonizing && c.progression?.choices.invocations?.includes('Agonizing Blast'))
+    result.id = castingKey(result);
+    if (usesBlastInvocations(result)) {
+      if (grantedInvocations(c).includes('Eldritch Spear')) result.targeting.rangeFeet = 300;
+      if (agonizing && grantedInvocations(c).includes('Agonizing Blast'))
         result.dice.bonus += Math.floor((abilityScore(c, 'cha') - 10) / 2);
     }
     applySpellSniper(c, result);
+    if (result.id === 'animate-dead' && domainPower(c, 'thralls')) result.targeting.baseTargets++;
+    if (
+      schoolKey(result.school) === 'enchantment' &&
+      result.level > 0 &&
+      result.targeting.kind === 'creatures' &&
+      targetCount(result.targeting, result.level, slot, c.level) === 1 &&
+      c.autoTraits.splitSpell === 'on' &&
+      domainPower(c, 'splitSpell')
+    )
+      result.targeting.baseTargets = 2;
     if (meta === 'twinned' && canTwin(c, original, slot)) result.targeting.baseTargets = 2;
     if (meta === 'quickened') result.cost = 'bonus';
     if (meta === 'distant')
@@ -150,12 +205,37 @@ export function CastComposer({
         ? 30
         : result.targeting.rangeFeet * 2;
     if (meta === 'extended') result.durationRounds = Math.min(14400, result.durationRounds * 2);
+    if (igniteCell && canIgnite(result)) result.targeting = cellTarget(result);
     return result;
-  }, [original, meta, slot, c, agonizing]);
+  }, [original, meta, slot, c, agonizing, igniteCell]);
+  const [transfer, allocate] = useState(0),
+    [energyId, payEnergy] = useState('');
+  const energy =
+    source === 'spellcasting' && !ritual
+      ? wards(c, 'energy').filter((i) => energyAvailable(c, i, slot))
+      : [];
+  const pay = energy.some((i) => i.id === energyId) ? energyId : '';
+  const [strike, setStrike] = useState(() => strikeInput.parse({}));
+  const arm = c.inventory.find((i) => i.id === weapon?.id),
+    rules = arm?.arsenal?.rules ?? [],
+    spending = rules.find((p) => p.trigger === 'spend'),
+    options = rules.filter((p) =>
+      ['throw', 'line', 'blast', 'mark', 'dance', 'bonus'].includes(p.kind),
+    ),
+    special = options.find((p) => p.kind === strike.mode);
   const inFlight = useRef(false),
     t = spell?.targeting,
-    range = t?.rangeFeet ?? Math.max(...(weapon?.range.match(/\d+/g)?.map(Number) ?? [5]));
-  const [genieWrath, setGenieWrath] = useState(false),
+    range =
+      special?.kind === 'blast'
+        ? special.value * 3
+        : special?.kind === 'dance'
+          ? special.radius + 5
+          : special && ['line', 'throw'].includes(special.kind)
+            ? special.radius
+            : (t?.rangeFeet ?? Math.max(...(weapon?.range.match(/\d+/g)?.map(Number) ?? [5])));
+  const [genieWrath, setGenieWrath] = useState(
+      c.autoTraits.genieWrath === 'on' && wrathAvailable(s, c),
+    ),
     [crusherDirection, setCrusherDirection] = useState<CrusherDirection>('none');
   const [powerAttack, setPowerAttack] = useState(false),
     [savageAttacker, setSavageAttacker] = useState(true);
@@ -165,7 +245,7 @@ export function CastComposer({
   const [undeadForm, setUndeadForm] = useState('skeleton'),
     [fictionalCorpse, setFictionalCorpse] = useState(false);
   const [sizeMode, setSizeMode] = useState('enlarge'),
-    [willing, setWilling] = useState(true);
+    [willing, setWilling] = useState(intent.key !== 'polymorph');
   const [familiarForm, setFamiliarForm] = useState('owl'),
     [familiarNature, setFamiliarNature] = useState('fey'),
     [ammoId, setAmmoId] = useState(
@@ -173,30 +253,69 @@ export function CastComposer({
     );
   const opportunity = s.combat.opportunities?.find((o) => o.id === intent.opportunityId);
   const tokens = s.scene.tokens
+    .filter((token) => {
+      if (spell && objectSpells.includes(spell.id))
+        return s.characters.some((p) => p.id === token.id && p.creatureType === 'object');
+      const target = s.characters.find((p) => p.id === token.id);
+      if (
+        target &&
+        spell?.effectTags.includes('living-only') &&
+        ['object', 'construct', 'undead'].includes(target.creatureType)
+      )
+        return false;
+      if (
+        target &&
+        spell?.effectTags.includes('humanoid-only') &&
+        target.creatureType !== 'humanoid'
+      )
+        return false;
+      const side = spell?.relation;
+      if (!side || side === 'all') return true;
+      if (side === 'self') return token.id === c.id;
+      const ally = s.teams?.[token.id] === s.teams?.[c.id];
+      return side === 'ally' ? ally : !ally;
+    })
     .map((t) => (opportunity?.targetId === t.id ? { ...t, ...opportunity.from } : t))
-    .filter((token) => !s.combat.active || s.combat.actors.some((a) => a.id === token.id));
+    .filter(
+      (token) =>
+        (spell && objectSpells.includes(spell.id)) ||
+        !s.combat.active ||
+        s.combat.actors.some((a) => a.id === token.id),
+    );
   const makeArea = (p: { x: number; y: number } | null, degrees = angle): Area | null => {
     if (!t || t.kind !== 'area' || !origin) return null;
     const center = t.origin === 'caster' ? origin : p;
     if (!center) return null;
-    return {
+    const result: Area = {
       altitude: t.origin === 'caster' ? origin.altitude : 0,
       x: center.x,
       y: center.y,
-      angle: (degrees * Math.PI) / 180,
+      angle: igniteCell ? 0 : (degrees * Math.PI) / 180,
       shape: t.shape,
       sizeFeet: Math.min(
         1000,
         t.sizeFeet + Math.max(0, slot - (spell?.level ?? 0)) * t.extraSizePerSlot,
       ),
       widthFeet: t.widthFeet,
+      heightFeet: t.heightFeet,
+      ring: t.ring,
     };
+    if (
+      t.support &&
+      t.shape === 'cube' &&
+      supportFor(s, result, support ?? t.support) === 'surface'
+    )
+      result.heightFeet = 5;
+    return forwardArea(result, t, s.scene.grid.size);
   };
   useEffect(() => {
     if (t?.origin === 'caster' && origin && point)
       setAngle(Math.round((Math.atan2(point.y - origin.y, point.x - origin.x) * 180) / Math.PI));
   }, [point, origin, t?.origin]);
-  const area = useMemo(() => makeArea(point), [t, origin, point, angle, slot, spell?.level]);
+  const area = useMemo(
+    () => makeArea(point),
+    [t, origin, point, angle, slot, spell?.level, support, s.scene, s.combat],
+  );
   const eligible = tokens
     .filter(
       (token) =>
@@ -240,7 +359,8 @@ export function CastComposer({
     preview({
       casterId: c.id,
       rangeFeet: range,
-      targetIds: targets,
+      cell: igniteCell,
+      targetIds: igniteCell ? [] : targets,
       area,
       valid: t?.kind !== 'area' || validArea,
     });
@@ -249,11 +369,13 @@ export function CastComposer({
   useEffect(() => {
     if (t?.kind === 'area')
       setTargets(
-        tokens
-          .filter((token) => area && areaContains(area, token, s.scene.grid.size))
-          .map((t) => t.id),
+        igniteCell
+          ? []
+          : tokens
+              .filter((token) => area && areaContains(area, token, s.scene.grid.size))
+              .map((t) => t.id),
       );
-  }, [area, s.scene.tokens, s.combat.actors, t?.kind, s.scene.grid.size]);
+  }, [area, s.scene.tokens, s.combat.actors, t?.kind, s.scene.grid.size, spell?.relation, s.teams]);
   const curseItems =
     spell?.id === 'remove-curse'
       ? (s.characters
@@ -263,8 +385,8 @@ export function CastComposer({
   const chosenCurse =
     curseItems.find((i) => i.id === curseItemId) ??
     (curseItems.length === 1 ? curseItems[0] : undefined);
-  const blast = spell?.id === 'eldritch-blast';
-  const inv = c.progression?.choices.invocations ?? [];
+  const blast = usesBlastInvocations(spell);
+  const inv = grantedInvocations(c);
   const selectTarget = (id: string) => {
     if (blast) {
       const next = Array.from({ length: maximum }, (_, i) => targets[i] ?? '');
@@ -317,7 +439,12 @@ export function CastComposer({
             .filter((token) => placed && areaContains(placed, token, s.scene.grid.size))
             .map((t) => t.id)
         : targets;
-    if (t?.kind !== 'area' && !ids.length && !(spell?.id === 'animate-dead' && fictionalCorpse)) {
+    if (
+      t?.kind !== 'area' &&
+      !wallId &&
+      !ids.length &&
+      !(spell?.id === 'animate-dead' && fictionalCorpse)
+    ) {
       notify('Wybierz cel na mapie lub na liście.');
       return;
     }
@@ -340,16 +467,25 @@ export function CastComposer({
         slotLevel: slot,
         mode,
         ritual,
+        energyId: pay,
+        transfer,
         slotSource: source,
         itemSlot,
         itemId: intent.itemId,
+        powerChoice,
+        stepChoices,
+        powerCount,
         healingPoints: source === 'item' && intent.key === layHands ? healingPoints : undefined,
         metamagic: meta,
         protectedIds,
         agonizing,
-        hadarBeam: hadarBeam < targets.length ? hadarBeam : -1,
-        repelBeams: repelBeams.filter((i) => i < maximum),
+        hadarBeam:
+          blast && !c.turnUses.hadar && s.combat.currentId === c.id && hadarBeam < targets.length
+            ? hadarBeam
+            : -1,
+        repelBeams: blast ? repelBeams.filter((i) => i < maximum) : [],
         sneakAttack,
+        strike: weapon && arm?.arsenal ? strike : undefined,
         powerAttack,
         savageAttacker,
         genieWrath,
@@ -359,9 +495,12 @@ export function CastComposer({
         offhand: intent.offhand,
         polearmBonus: intent.polearmBonus ?? false,
         maneuver,
-        smiteSlot,
+        smiteSlot: smiteSlot === -1 ? c.pactSlots.level : smiteSlot,
+        smitePact: smiteSlot === -1,
         undeadRenew,
         deliveryId,
+        unleash,
+        trample,
         undeadForm,
         fictionalCorpse,
         sizeMode,
@@ -373,7 +512,12 @@ export function CastComposer({
         reactionTo,
         opportunityId: intent.opportunityId,
         targeted: true,
-        targetIds: ids,
+        energyType,
+        cut: spell?.effectTags.includes('break-object') ? cut : undefined,
+        wallId: wallId || undefined,
+        targetIds: igniteCell || wallId ? [] : ids,
+        igniteCell,
+        support,
         point: explicit ?? point ?? undefined,
         angle: (degrees * Math.PI) / 180,
         combatRevision: s.combat.active ? s.combat.revision : undefined,
@@ -409,41 +553,189 @@ export function CastComposer({
           <X size={15} />
         </button>
       </header>
+      {original &&
+        canIgnite(original) &&
+        s.combat.concentrations.some((k) => k.tags?.includes('flammable')) && (
+          <label>
+            <input
+              type="checkbox"
+              checked={igniteCell}
+              onChange={(e) => {
+                setIgniteCell(e.target.checked);
+                setTargets([]);
+              }}
+            />{' '}
+            Podpal pole zamiast atakować istotę
+          </label>
+        )}
+      {t?.support && t.shape === 'cube' && (
+        <label>
+          Podparcie strefy
+          <select
+            value={support ?? t.support}
+            onChange={(e) => setSupport(e.target.value as Support)}
+          >
+            {Object.entries(supports).map(([v, n]) => (
+              <option key={v} value={v}>
+                {n}
+              </option>
+            ))}
+          </select>
+          {area && <small>{supports[supportFor(s, area, support ?? t.support)]}</small>}
+        </label>
+      )}
+      {spell?.effectTags.includes('energy-choice') && (
+        <label>
+          Odporność na energię
+          <select value={energyType} onChange={(e) => setEnergyType(e.target.value)}>
+            {Object.entries({
+              fire: 'Ogień',
+              acid: 'Kwas',
+              cold: 'Zimno',
+              thunder: 'Grom',
+              lightning: 'Błyskawice',
+            }).map(([v, n]) => (
+              <option key={v} value={v}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {spell?.effectTags.includes('break-object') &&
+        !wallId &&
+        targets.length === 1 &&
+        (() => {
+          const tok = s.scene.tokens.find((t) => t.id === targets[0]),
+            card = s.characters.find((v) => v.id === targets[0]);
+          const n =
+            card?.size === 'gargantuan' ? 4 : card?.size === 'huge' ? 3 : (tok?.footprint ?? 1);
+          if (n < 3 || (card && card.creatureType !== 'object')) return null;
+          const span = Math.min(
+            n,
+            Number(spell.effectTags.find((t) => t.startsWith('cut-size-'))?.slice(9)) || 2,
+          );
+          return (
+            <fieldset>
+              <legend>Wycięcie · bok {span * 5} stóp</legend>
+              {(['x', 'y', 'z'] as const).map((axis, i) => (
+                <label key={axis}>
+                  {['Od lewej', 'Od góry mapy', 'Nad ziemią'][i]}
+                  <select
+                    value={cut[axis]}
+                    onChange={(e) => setCut({ ...cut, [axis]: Number(e.target.value) })}
+                  >
+                    {Array.from({ length: n - span + 1 }, (_, j) => (
+                      <option key={j} value={j}>
+                        {5 * j} stóp
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              <small>Połącz sąsiednie wycięcia, żeby otworzyć przejście na wylot.</small>
+            </fieldset>
+          );
+        })()}
+      {spell?.effectTags.includes('break-force') &&
+        s.combat.concentrations.some((k) => k.spellId === 'wall-of-force') && (
+          <label>
+            Rozpad bariery
+            <select
+              value={wallId}
+              onChange={(e) => {
+                setWallId(e.target.value);
+                setTargets([]);
+              }}
+            >
+              <option value="">Cel na mapie</option>
+              {s.combat.concentrations
+                .filter((k) => k.spellId === 'wall-of-force')
+                .map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.label} · {s.scene.tokens.find((t) => t.id === k.actorId)?.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
+      {spell?.condition && spell.alternativeCondition && (
+        <label>
+          Wybierz stan
+          <select
+            value={powerChoice || spell.condition}
+            onChange={(e) => setPowerChoice(e.target.value)}
+          >
+            {[spell.condition, spell.alternativeCondition].map((k) => (
+              <option key={k} value={k}>
+                {conditionNames[k]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!!t?.clusterFeet && <small>Odstęp między celami do {t.clusterFeet} stóp</small>}
+      {spell?.steps
+        ?.filter((r) => r.kind === 'cleanse' && r.choices?.length)
+        .map((r) => (
+          <label key={r.id}>
+            Usuń stan · {r.id}
+            <select
+              value={stepChoices[r.id] || r.condition}
+              onChange={(e) => setStepChoices({ ...stepChoices, [r.id]: e.target.value })}
+            >
+              {[r.condition, ...(r.choices ?? [])].map((k) => (
+                <option key={k} value={k}>
+                  {conditionNames[k]}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
       {intent.polearmBonus && (
         <p className="field-note">
           Polearm Master · bonus akcja · 1d4 obrażeń obuchowych + modyfikator cechy i premie tej
           broni.
         </p>
       )}
-      {spell && /^touch|^dotyk/i.test(spell.range) && (
+      {spell && (copies.length > 0 || /^touch|^dotyk/i.test(spell.range)) && (
         <label>
-          Dostarczenie dotyku
+          {copies.length ? 'Źródło czaru' : 'Dostarczenie dotyku'}
           <select
             aria-label="Dostarczenie zaklęcia"
             value={deliveryId}
             onChange={(e) => setDeliveryId(e.target.value)}
           >
             <option value="">Bezpośrednio przez rzucającego</option>
-            {s.characters
-              .filter(
-                (p) => p.familiar?.parentId === c.id && !p.familiar.dismissed && p.hp.current > 0,
-              )
-              .map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} · reakcja familiara
-                </option>
-              ))}
+            {copies.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.label}
+              </option>
+            ))}
+            {/^touch|^dotyk/i.test(spell.range) &&
+              s.characters
+                .filter(
+                  (p) => p.familiar?.parentId === c.id && !p.familiar.dismissed && p.hp.current > 0,
+                )
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} · reakcja familiara
+                  </option>
+                ))}
           </select>
         </label>
       )}
-      {spell?.id === 'thorn-whip' && (
+      {(spell?.id === 'thorn-whip' ||
+        spell?.steps?.some((r) => r.kind === 'move' && r.optionalMove)) && (
         <label>
           <input
             type="checkbox"
             checked={thornPull}
             onChange={(e) => setThornPull(e.target.checked)}
           />
-          Przyciągnij trafiony cel do 10 stóp (maks. Large)
+          {spell?.id === 'thorn-whip'
+            ? 'Przyciągnij trafiony cel do 10 stóp (maks. Large)'
+            : 'Zastosuj opcjonalne przesunięcie celu'}
         </label>
       )}
       {blast && (
@@ -516,14 +808,26 @@ export function CastComposer({
             </button>
           )}
           {inv.includes('Grasp of Hadar') && (
-            <small>
-              Grasp of Hadar ·{' '}
-              {c.turnUses.hadar
-                ? 'wykorzystano'
-                : s.combat.currentId !== c.id
-                  ? 'tylko we własnej turze'
-                  : 'raz w turze'}
-            </small>
+            <>
+              <button
+                disabled={!!c.turnUses.hadar || s.combat.currentId !== c.id}
+                aria-pressed={hadarBeam === -2}
+                onClick={() => {
+                  setHadarBeam(hadarBeam === -2 ? -1 : -2);
+                  setRepelBeams([]);
+                }}
+              >
+                Grasp · pierwsze trafienie
+              </button>
+              <small>
+                Grasp of Hadar ·{' '}
+                {c.turnUses.hadar
+                  ? 'wykorzystano'
+                  : s.combat.currentId !== c.id
+                    ? 'tylko we własnej turze'
+                    : 'raz w turze'}
+              </small>
+            </>
           )}
         </div>
       )}
@@ -536,23 +840,35 @@ export function CastComposer({
       {meta === 'heightened' && (
         <p>Pierwszy zaznaczony cel ma disadvantage na pierwszy save tego zaklęcia.</p>
       )}
-      {meta === 'careful' && (
+      {(meta === 'careful' ||
+        (spell?.kind === 'save' &&
+          schoolKey(spell.school) === 'evocation' &&
+          c.autoTraits.sculpt === 'on' &&
+          !!domainPower(c, 'sculpt'))) && (
         <fieldset>
-          <legend>Careful · chronieni (do CHA)</legend>
-          {targets.map((id) => (
-            <label key={id}>
-              <input
-                type="checkbox"
-                checked={protectedIds.includes(id)}
-                onChange={(e) =>
-                  setProtectedIds(
-                    e.target.checked ? [...protectedIds, id] : protectedIds.filter((v) => v !== id),
-                  )
-                }
-              />
-              {s.scene.tokens.find((t) => t.id === id)?.name}
-            </label>
-          ))}
+          <legend>
+            {meta === 'careful'
+              ? 'Careful · chronieni (do CHA)'
+              : 'Sculpt Spells · ochrona do ' + (slot + 1) + ' celów'}
+          </legend>
+          {targets
+            .filter((id) => meta === 'careful' || id !== c.id)
+            .map((id) => (
+              <label key={id}>
+                <input
+                  type="checkbox"
+                  checked={protectedIds.includes(id)}
+                  onChange={(e) =>
+                    setProtectedIds(
+                      e.target.checked
+                        ? [...protectedIds, id]
+                        : protectedIds.filter((v) => v !== id),
+                    )
+                  }
+                />
+                {s.scene.tokens.find((t) => t.id === id)?.name}
+              </label>
+            ))}
         </fieldset>
       )}
       {(weapon || spell?.kind === 'attack') && (
@@ -597,8 +913,103 @@ export function CastComposer({
           )}
         </div>
       )}
+      {weapon?.id === 'beast-attack' && c.turnUses.trample && (
+        <label>
+          <input type="checkbox" checked={trample} onChange={(e) => setTrample(e.target.checked)} />
+          Tratowanie · bonus · powalony cel szarży
+        </label>
+      )}
+      {weapon && echoes.length > 0 && !intent.opportunityId && (
+        <>
+          <label>
+            Pozycja ataku
+            <select
+              value={deliveryId}
+              onChange={(e) => {
+                setDeliveryId(e.target.value);
+                setUnleash(false);
+              }}
+            >
+              <option value="">Postać</option>
+              {echoes.map((e, i) => (
+                <option key={e.id} value={e.id}>
+                  Echo {i + 1}
+                </option>
+              ))}
+            </select>
+          </label>
+          {deliveryId &&
+            !weapon.ranged &&
+            !weapon.ammunition &&
+            !c.turnUses.incarnation &&
+            s.combat.actors.some((a) => a.id === c.id && a.attackAction) &&
+            c.resources.some((r) => r.id === 'unleash-incarnation' && r.remaining > 0) && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={unleash}
+                  onChange={(e) => setUnleash(e.target.checked)}
+                />
+                Unleash Incarnation · dodatkowy atak
+              </label>
+            )}
+        </>
+      )}
       {weapon && (
         <div className="class-attack-options">
+          {!!options.length && (
+            <label>
+              Tryb broni
+              <select
+                value={strike.mode}
+                onChange={(e) =>
+                  setStrike({ ...strike, mode: e.target.value as typeof strike.mode })
+                }
+              >
+                <option value="normal">Zwykły atak</option>
+                {options.map((p) => (
+                  <option key={p.kind} value={p.kind}>
+                    {strikeKinds[p.kind]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {spending && (
+            <label>
+              Ładunki po trafieniu
+              <select
+                value={strike.spend}
+                onChange={(e) => setStrike({ ...strike, spend: +e.target.value })}
+              >
+                {Array.from({ length: spending.limit + 1 }, (_, n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {rules.some((p) => p.kind === 'wound') && (
+            <label>
+              <input
+                type="checkbox"
+                checked={strike.wound}
+                onChange={(e) => setStrike({ ...strike, wound: e.target.checked })}
+              />{' '}
+              Zadaj ranę
+            </label>
+          )}
+          {rules.some((p) => p.kind === 'sever') && (
+            <label>
+              <input
+                type="checkbox"
+                checked={strike.immune}
+                onChange={(e) => setStrike({ ...strike, immune: e.target.checked })}
+              />{' '}
+              Wyjątek MG · bez ścięcia
+            </label>
+          )}
           {(weapon.ranged || weapon.ammunition
             ? c.progression?.feats.includes('sharpshooter')
             : weapon.heavy && c.progression?.feats.includes('great-weapon-master')) && (
@@ -648,6 +1059,8 @@ export function CastComposer({
                       ) >
                         (weapon.range.match(/\d+/g)?.map(Number)[0] ?? 5) + 0.01 &&
                       !c.progression?.feats.includes('sharpshooter'),
+                    false,
+                    deliveryId,
                   ).mode,
                 ).reason}
             </p>
@@ -663,15 +1076,7 @@ export function CastComposer({
                 <option value="none">Bez manewru</option>
                 {c.resources
                   .find((r) => r.id === 'superiority')
-                  ?.selections.filter((n) =>
-                    [
-                      'Precision Attack',
-                      'Trip Attack',
-                      'Menacing Attack',
-                      'Disarming Attack',
-                      'Pushing Attack',
-                    ].includes(n),
-                  )
+                  ?.selections.filter((n) => (attackManeuvers as readonly string[]).includes(n))
                   .map((n) => (
                     <option key={n}>{n}</option>
                   ))}
@@ -688,22 +1093,31 @@ export function CastComposer({
               Sneak Attack · {Math.ceil(rogueLevel(c) / 2)}d6 · raz na turę
             </label>
           )}
-          {c.progression?.classes.some((cl) => cl.classId === 'paladin' && cl.level >= 2) && (
-            <label>
-              Divine Smite po trafieniu
-              <select value={smiteSlot} onChange={(e) => setSmiteSlot(Number(e.target.value))}>
-                <option value={0}>Bez Smite</option>
-                {c.slots.slice(0, 5).map(
-                  (slot, i) =>
-                    slot.remaining > 0 && (
-                      <option key={i} value={i + 1}>
-                        Krąg {i + 1} · {slot.remaining} slotów
-                      </option>
-                    ),
-                )}
-              </select>
-            </label>
-          )}
+          {attackFeature(c, 'divineSmite') &&
+            !weapon.ranged &&
+            !weapon.ammunition &&
+            weapon.id !== 'ki-strike' &&
+            Number(weapon.range.match(/\d+/)?.[0] ?? 5) <= 10 && (
+              <label>
+                Divine Smite po trafieniu
+                <select value={smiteSlot} onChange={(e) => setSmiteSlot(Number(e.target.value))}>
+                  <option value={0}>Bez Smite</option>
+                  {c.pactSlots.remaining > 0 && (
+                    <option value={-1}>
+                      Pakt · krąg {c.pactSlots.level} · {c.pactSlots.remaining}/{c.pactSlots.max}
+                    </option>
+                  )}
+                  {c.slots.map(
+                    (slot, i) =>
+                      slot.remaining > 0 && (
+                        <option key={i} value={i + 1}>
+                          Krąg {i + 1} · {slot.remaining} slotów
+                        </option>
+                      ),
+                  )}
+                </select>
+              </label>
+            )}
         </div>
       )}
       {spell?.id === 'animate-dead' && (
@@ -750,7 +1164,13 @@ export function CastComposer({
           </label>
         </div>
       )}
-      {spell?.id === 'enlarge-reduce' && (
+      {spell?.id === 'polymorph' && targets[0] !== c.id && (
+        <label>
+          <input type="checkbox" checked={willing} onChange={(e) => setWilling(e.target.checked)} />
+          Chętny cel · bez rzutu obronnego
+        </label>
+      )}
+      {(spell?.id === 'enlarge-reduce' || spell?.effectTags.includes('enlarge-reduce')) && (
         <div className="familiar-picker">
           <label>
             Zmiana rozmiaru
@@ -830,7 +1250,36 @@ export function CastComposer({
           </select>
         </label>
       )}
-      {spell && spell.level > 0 && (
+      {weapon && arm?.ward?.flags.includes('transfer') && (
+        <label>
+          Przenieś do KP
+          <select
+            disabled={!!arm.protection?.used}
+            value={arm.protection?.used ? arm.protection.allocation : transfer}
+            onChange={(e) => allocate(+e.target.value)}
+          >
+            {Array.from({ length: Math.min(arm.ward.bonus, weapon.attackBonus) + 1 }, (_, n) => (
+              <option key={n} value={n}>
+                KP +{n} · broń +{weapon.attackBonus - n}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {spell && energy.length > 0 && (
+        <label>
+          Źródło energii
+          <select value={pay} onChange={(e) => payEnergy(e.target.value)}>
+            <option value="">Slot postaci</option>
+            {energy.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.name} · {slot} z {i.protection?.left}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {spell && original?.id !== 'limited-wish' && spell.level > 0 && (
         <label>
           Krąg{' '}
           <select
@@ -850,18 +1299,33 @@ export function CastComposer({
           >
             {c.slots.map((value, i) =>
               i + 1 >= spell.level &&
+              (!castingItem || i + 1 <= (castingItem.forge?.maxLevel ?? 9)) &&
               (value.max ||
                 i + 1 === spell.level ||
                 (source === 'pact' && i + 1 === c.pactSlots.level) ||
                 source === 'item') ? (
-                <option value={i + 1} key={i}>
-                  Krąg {i + 1} · {value.remaining}/{value.max} slotów
+                <option
+                  disabled={
+                    !!(
+                      castingItem &&
+                      !storedSpell &&
+                      !Number.isFinite(itemChargeCost(castingItem, spell, i + 1))
+                    )
+                  }
+                  value={i + 1}
+                  key={i}
+                >
+                  Krąg {i + 1} ·{' '}
+                  {castingItem && !itemSlot && !storedSpell
+                    ? itemChargeCost(castingItem, spell, i + 1) + ' ład.'
+                    : value.remaining + '/' + value.max + ' slotów'}
                 </option>
               ) : null,
             )}
           </select>
         </label>
       )}
+      {original?.id === 'limited-wish' && <b>Limited Wish · bez slotu</b>}
       <select
         aria-label="Tryb ataku w walce"
         value={mode}
@@ -871,7 +1335,7 @@ export function CastComposer({
         <option value="advantage">Advantage</option>
         <option value="disadvantage">Disadvantage</option>
       </select>
-      {spell && spell.level > 0 && (
+      {spell && original?.id !== 'limited-wish' && spell.level > 0 && (
         <label>
           Źródło rzucenia
           <select
@@ -1008,29 +1472,32 @@ export function CastComposer({
       {t?.kind === 'area' ? (
         <>
           <p className="placement-hint">
-            Obszar podąża za kursorem. <b>PPM — rzuć</b> · Esc — anuluj.
+            {igniteCell ? 'Wskaż puste pole w palnej strefie.' : 'Obszar podąża za kursorem.'}{' '}
+            <b>PPM — rzuć</b> · Esc — anuluj.
           </p>
-          <label>
-            Kierunek{' '}
-            <input
-              aria-label="Kierunek obszaru"
-              type="range"
-              min={-180}
-              max={180}
-              step={5}
-              value={angle}
-              onChange={(e) => setAngle(Number(e.target.value))}
-            />
-            {angle}°
-          </label>
+          {!igniteCell && (
+            <label>
+              Kierunek{' '}
+              <input
+                aria-label="Kierunek obszaru"
+                type="range"
+                min={-180}
+                max={180}
+                step={5}
+                value={angle}
+                onChange={(e) => setAngle(Number(e.target.value))}
+              />
+              {angle}°
+            </label>
+          )}
           <small>
             {t.shape === 'circle' ? 'Promień' : t.shape === 'cube' ? 'Bok' : 'Długość'}:{' '}
             {area?.sizeFeet ?? t.sizeFeet} stóp
             {area ? (
               <span data-testid="placement-coordinate">
                 {' '}
-                · pole {Math.round((area.x - s.scene.grid.offsetX) / s.scene.grid.size) + 1},{' '}
-                {Math.round((area.y - s.scene.grid.offsetY) / s.scene.grid.size) + 1}
+                · pole {Math.floor((area.x - s.scene.grid.offsetX) / s.scene.grid.size) + 1},{' '}
+                {Math.floor((area.y - s.scene.grid.offsetY) / s.scene.grid.size) + 1}
               </span>
             ) : null}
             {!validArea ? ' · wskaż miejsce w zasięgu' : ''}
@@ -1108,7 +1575,119 @@ export function CastComposer({
           </label>
         ))}
       </div>
-      {!eligible.length && <p>Brak jednostek w zasięgu / obszarze.</p>}
+      {!igniteCell && !eligible.length && <p>Brak jednostek w zasięgu / obszarze.</p>}
+      {castingItem && spell && !storedSpell && (
+        <>
+          <small>
+            {castingItem.name} ·{' '}
+            {itemSlot
+              ? 'slot'
+              : itemChargeCost(castingItem, spell, slot) === 0
+                ? 'Bez limitu'
+                : 'Koszt ' +
+                  itemChargeCost(castingItem, spell, slot) +
+                  ' · pozostało ' +
+                  castingItem.charges?.remaining}
+          </small>
+          {castingItem.charges?.risk && !castingItem.charges.remaining ? (
+            <strong>
+              Ryzyko zniszczenia{' '}
+              {Math.min(100, castingItem.charges.risk * (1 + (castingItem.charges.overdraws ?? 0)))}
+              %
+            </strong>
+          ) : null}
+          {spell.description.includes('MG') && <small>{spell.description}</small>}
+          {spell.effectTags.includes('power-' + spell.id) && <small>{spell.description}</small>}
+          {choices[spell.id] && !powerText[spell.id] && (
+            <label>
+              Wariant
+              <select
+                value={powerChoice || '0'}
+                onChange={(e) => {
+                  setPowerChoice(e.target.value);
+                  setPowerCount(1);
+                }}
+              >
+                {choices[spell.id].map((v, i) => (
+                  <option key={v} value={i}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {spell.id === 'giant-insect' && (
+            <label>
+              Liczba stworzeń
+              <select value={powerCount} onChange={(e) => setPowerCount(Number(e.target.value))}>
+                {Array.from(
+                  { length: summonProfiles['giant-insect'][Number(powerChoice)]?.[1] ?? 1 },
+                  (_, i) => (
+                    <option key={i}>{i + 1}</option>
+                  ),
+                )}
+              </select>
+            </label>
+          )}
+          {powerText[spell.id] && (
+            <label>
+              {powerText[spell.id]}
+              <input
+                maxLength={40}
+                value={powerChoice}
+                onChange={(e) => setPowerChoice(e.target.value)}
+              />
+            </label>
+          )}
+          {spell.id === 'restore-slot' && (
+            <label>
+              Odzyskaj slot
+              <select value={powerChoice} onChange={(e) => setPowerChoice(e.target.value)}>
+                <option value="">Najwyższy zużyty</option>
+                {c.slots.map(
+                  (v, i) =>
+                    v.remaining < v.max && (
+                      <option key={i} value={i + 1}>
+                        Krąg {i + 1} → {Math.min(i + 1, castingItem.forge?.maxLevel ?? 3)}
+                      </option>
+                    ),
+                )}
+                {c.pactSlots.remaining < c.pactSlots.max && (
+                  <option value="pact">Pact Magic</option>
+                )}
+              </select>
+            </label>
+          )}
+          {spell.id === 'polymorph' && (
+            <label>
+              Postać bestii
+              <select value={powerChoice} onChange={(e) => setPowerChoice(e.target.value)}>
+                <option value="">Wybierz formę</option>
+                {beastForms.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name} · CR {f.cr}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {spell.id.endsWith('-restoration') && (
+            <label>
+              Usuń stan
+              <select value={powerChoice} onChange={(e) => setPowerChoice(e.target.value)}>
+                <option value="">Pierwszy pasujący</option>
+                {s.combat.effects
+                  .filter((e) => targets.includes(e.actorId))
+                  .map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.label} · {e.condition}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
+        </>
+      )}
       {source === 'item' && intent.key === layHands ? (
         <label>
           Lay on Hands · 1 punkt za 1 HP
@@ -1132,7 +1711,11 @@ export function CastComposer({
       ) : (
         spell &&
         spell.kind !== 'utility' &&
-        !(spell.id === 'enlarge-reduce' && (willing || targets[0] === c.id)) && (
+        !(
+          (['enlarge-reduce', 'polymorph'].includes(spell.id) ||
+            spell.effectTags.includes('enlarge-reduce')) &&
+          (willing || targets[0] === c.id)
+        ) && (
           <div className="cast-formula">
             {formula(spellDice(c, spell, slot))} ·{' '}
             {spell.kind === 'save'
@@ -1185,6 +1768,7 @@ export function CastComposer({
           (curseItems.length > 1 && !chosenCurse) ||
           session.status !== 'online' ||
           (t?.kind !== 'area' &&
+            !wallId &&
             !targets.length &&
             !(spell?.id === 'animate-dead' && fictionalCorpse)) ||
           (t?.kind === 'area' && !validArea) ||
@@ -1198,6 +1782,8 @@ export function CastComposer({
           (source === 'item' &&
             !!castingItem?.forge &&
             !itemSlot &&
+            !castingItem.charges?.risk &&
+            (castingItem.chargeCasting?.baseCost ?? 1) > 0 &&
             !castingItem.charges?.remaining) ||
           !!(
             spell &&
@@ -1217,10 +1803,10 @@ export function CastComposer({
                         castingItem &&
                         (storedSpell ||
                           (castingItem.charges &&
-                            castingItem.charges.remaining >=
+                            (castingItem.charges.risk ? Infinity : castingItem.charges.remaining) >=
                               itemChargeCost(castingItem, spell, slot)))
                       )
-                    : !c.slots[slot - 1]?.remaining)
+                    : !pay && !c.slots[slot - 1]?.remaining)
           )
         }
         onClick={() => void send()}

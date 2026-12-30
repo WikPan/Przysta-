@@ -5,7 +5,7 @@ import { applyDevelopment } from '../shared/development.js';
 import { RuleError } from './errors.js';
 import { installDevelopmentSpells } from '../shared/development-spells.js';
 import type { ReferenceSpell } from '../shared/spell-reference.js';
-const catalog: ReferenceSpell[] = JSON.parse(
+export const catalog: ReferenceSpell[] = JSON.parse(
   readFileSync(new URL('../../public/compendium/srd-spells.json', import.meta.url), 'utf8'),
 );
 export function finishDevelopment(c: Character, old?: Progression | null) {

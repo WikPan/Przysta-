@@ -1,10 +1,19 @@
+import { domainPower } from './domain-powers.js';
+import { landscape } from './travel.js';
 import { abilityScore } from './character-extras.js';
 import { spellTags } from './spell-tags.js';
 import { z } from 'zod';
-import { conditionIds, defaultTargeting, targetingSchema } from './combat.js';
+import {
+  stepsSchema,
+  relationSchema,
+  conditionIds,
+  defaultTargeting,
+  targetingSchema,
+} from './combat.js';
 import { characterRulesSchema, classIds } from './progression-schema.js';
 import { familiarSchema } from './encounter-schema.js';
 import {
+  activeBenefitItems,
   bonusTotal,
   hasShield,
   weaponProficient,
@@ -51,6 +60,14 @@ const bounded = z.number().int().min(-30).max(30);
 import { diceSpecSchema, weaponSchema } from './creature-template.js';
 export { diceSpecSchema, weaponSchema };
 export const spellSchema = z.object({
+  steps: stepsSchema.optional(),
+  relation: relationSchema.optional(),
+  forgeLayout: z
+    .record(
+      z.string().regex(/^(root|aim|cast|ground|time|state|dice|school|type|fx\d{1,3})$/),
+      z.object({ x: z.number().min(0).max(20000), y: z.number().min(0).max(20000) }),
+    )
+    .optional(),
   id: z.string().min(1).max(80),
   name: z.string().trim().min(1).max(60),
   level: z.number().int().min(0).max(9),
@@ -70,7 +87,11 @@ export const spellSchema = z.object({
   prepared: z.boolean(),
   kind: z.enum(['attack', 'save', 'healing', 'utility', 'pool']),
   saveAbility: z.enum(abilities),
-  dice: diceSpecSchema,
+  dice: diceSpecSchema.extend({ bonus: z.number().int().min(-30).max(100) }),
+  moveZoneFeet: z.number().int().min(0).max(500).optional(),
+  driftFeet: z.number().int().min(0).max(100).optional(),
+  alternativeCondition: z.enum(conditionIds).optional(),
+  flatPerSlot: z.number().int().min(0).max(30).optional(),
   addAbility: z.boolean(),
   castingClass: z.enum(classIds).optional(),
   castingAbility: z.enum(abilities).optional(),
@@ -80,7 +101,7 @@ export const spellSchema = z.object({
   targeting: targetingSchema.default(defaultTargeting),
   condition: z.enum(conditionIds).nullable().default(null),
   saveHalf: z.boolean().default(false),
-  durationRounds: z.number().int().min(0).max(10000).default(0),
+  durationRounds: z.number().int().min(0).max(14400).default(0),
   repeatSave: z.boolean().default(false),
   ritual: z.boolean().default(false),
   materials: z
@@ -120,6 +141,24 @@ export const characterSchema = z
         maxHP: z.number().min(1),
         remainingMinutes: z.number().min(0),
         original: z.object({
+          creatureType: z
+            .enum([
+              'giant',
+              'plant',
+              'aberration',
+              'object',
+              'humanoid',
+              'undead',
+              'construct',
+              'beast',
+              'fey',
+              'fiend',
+              'celestial',
+              'dragon',
+              'elemental',
+              'other',
+            ])
+            .optional(),
           abilities: z.object({
             str: z.number(),
             dex: z.number(),
@@ -146,7 +185,45 @@ export const characterSchema = z
       })
       .nullable()
       .default(null),
+    terrain: landscape.optional(),
     jumpMode: z.object({ standing: z.boolean() }).nullable().default(null),
+    arcana: z
+      .object({
+        surge: z.array(z.number().int().min(1).max(100)).max(2).optional(),
+        resist: z.string().optional(),
+        resistLocked: z.boolean().optional(),
+        escape: z.string().optional(),
+        hell: z.string().optional(),
+        wish: z.number().int().min(0).max(4).optional(),
+        vessel: z.string().optional(),
+        minutes: z.number().optional(),
+        ward: z.number().int().nonnegative().nullable().default(null),
+        channels: z.number().int().nonnegative().default(0),
+        eye: z.enum(['dark', 'ether', 'read', 'see']).optional(),
+        stone: z
+          .enum(['dark', 'speed', 'con', 'acid', 'cold', 'fire', 'lightning', 'thunder'])
+          .optional(),
+        change: z.boolean().default(false),
+        gazed: z.array(z.string()).default([]),
+        immuneCharm: z.array(z.string()).default([]),
+        resisted: z.array(z.string()).default([]),
+      })
+      .default({
+        ward: null,
+        channels: 0,
+        change: false,
+        gazed: [],
+        immuneCharm: [],
+        resisted: [],
+      }),
+    domainTargets: z.record(z.string().regex(/^[a-zA-Z]+$/), z.string().max(80)).default({}),
+    autoTraits: z
+      .record(
+        z.string().regex(/^[a-zA-Z0-9-]{1,80}$/),
+        z.enum(['on', 'off', 'cold', 'fire', 'lightning', 'thunder']),
+      )
+      .default({}),
+    recoveryPenalty: z.number().int().min(0).max(4).optional(),
     turnUses: z.record(z.string(), z.string()).default({}),
     money: z.object({ gp: z.number().min(0).max(10000000) }).default({ gp: 0 }),
     deathSaves: z
@@ -157,9 +234,15 @@ export const characterSchema = z
         lastTurn: z.string(),
       })
       .default({ successes: 0, failures: 0, stable: false, lastTurn: '' }),
+    commanded: z.object({ owner: z.string(), caster: z.string(), minutes: z.number() }).optional(),
+    pendingRise: z
+      .object({ casterId: z.string(), form: z.enum(['zombie', 'skeleton']) })
+      .optional(),
+    remains: z.enum(['dust', 'raised']).optional(),
     undeadControl: z
       .object({
         casterId: z.string(),
+        permanent: z.boolean().optional(),
         remainingMinutes: z.number().min(0).max(1440),
         controlled: z.boolean(),
       })
@@ -178,7 +261,24 @@ export const characterSchema = z
     name: z.string().trim().min(1).max(60),
     className: z.string().max(60),
     subclass: z.string().max(60),
+    alignment: z.enum(['good', 'neutral', 'evil']).optional(),
     ancestry: z.string().max(60),
+    injuries: z
+      .array(
+        z.object({
+          id: z.string().uuid(),
+          part: z.string().trim().min(1).max(60),
+          source: z.string().max(512).optional(),
+          duration: z.number().int().positive().optional(),
+          remaining: z.number().int().nonnegative().optional(),
+        }),
+      )
+      .max(32)
+      .optional(),
+    regenerationTimers: z
+      .array(z.object({ key: z.string().max(512), rounds: z.number().int().min(0).max(14399) }))
+      .max(1500)
+      .optional(),
     beard: z.enum(['unable', 'none', 'full', 'thick']).optional(),
     appearanceChanges: z.array(z.string().max(50)).max(40).optional(),
     level: z.number().int().min(1).max(20),
@@ -196,6 +296,8 @@ export const characterSchema = z
       current: z.number().int().min(0).max(9999),
       max: z.number().int().min(1).max(9999),
       temp: z.number().int().min(0).max(9999),
+      restOnly: z.number().int().nonnegative().optional(),
+      tempSource: z.string().optional(),
     }),
     speed: z.number().int().min(0).max(300),
     initiativeBonus: bounded,
@@ -237,8 +339,14 @@ export const characterSchema = z
       .default(() => ({ armor: [], weapons: [], tools: [] })),
     componentMode: z.enum(['pouch', 'focus', 'strict', 'none']).default('pouch'),
     ritualCasting: z.enum(['none', 'prepared', 'book']).default('none'),
+    objectOpen: z.boolean().optional(),
+    plane: z.object({ name: z.string().max(60), visible: z.boolean() }).optional(),
     creatureType: z
       .enum([
+        'giant',
+        'plant',
+        'aberration',
+        'object',
         'humanoid',
         'undead',
         'construct',
@@ -287,7 +395,7 @@ export function armorClass(c: Character) {
   let base = c.armor.base + dex;
   const unarmored = !c.armor.category || c.armor.category === 'none';
   if (unarmored) {
-    if (c.modifiers.some((m) => m.id === 'effect:mage-armor'))
+    if (c.modifiers.some((m) => m.id === 'effect:mage-armor') || domainPower(c, 'scales'))
       base = Math.max(base, 13 + modifier(abilityScore(c, 'dex')));
     const first = c.progression?.classes.find((cl) => ['barbarian', 'monk'].includes(cl.classId));
     if (first?.classId === 'barbarian')
@@ -301,7 +409,23 @@ export function armorClass(c: Character) {
         10 + modifier(abilityScore(c, 'dex')) + modifier(abilityScore(c, 'wis')),
       );
   }
-  return base + c.armor.shield + c.armor.bonus + bonusTotal(c, 'ac');
+  const gear = activeBenefitItems(c);
+  if (unarmored)
+    for (const i of gear)
+      if (i.ward?.ac) base = Math.max(base, i.ward.ac + modifier(abilityScore(c, 'dex')));
+  const total =
+    base +
+    gear.reduce(
+      (n, i) => n + (i.ward?.flags.includes('transfer') ? (i.protection?.allocation ?? 0) : 0),
+      0,
+    ) +
+    c.armor.shield +
+    (!unarmored && domainPower(c, 'extraStyle') && c.domainTargets.extraStyle === 'Defense'
+      ? 1
+      : 0) +
+    c.armor.bonus +
+    bonusTotal(c, 'ac');
+  return c.modifiers.some((m) => m.id === 'effect:barkskin') ? Math.max(total, 16) : total;
 }
 export function weaponAbility(c: Character, w: Weapon): Ability {
   return w.ability === 'finesse'
@@ -314,6 +438,7 @@ export function attackBonus(c: Character, w: Weapon) {
   return (
     modifier(abilityScore(c, weaponAbility(c, w))) +
     (weaponProficient(c, w) ? proficiency(c) : 0) +
+    (w.ranged && domainPower(c, 'extraStyle') && c.domainTargets.extraStyle === 'Archery' ? 2 : 0) +
     w.attackBonus +
     bonusTotal(c, 'attack', weaponTags(w))
   );
@@ -354,21 +479,25 @@ export const skillRank = (c: Character, key: string) =>
   Math.max(c.skillRanks[key] ?? 0, bonusTotal(c, 'skillTraining:' + key) > 0 ? 1 : 0);
 export const saveBonus = (c: Character, key: Ability) =>
   modifier(abilityScore(c, key)) +
-  (trainedSave(c, key) ? proficiency(c) : 0) +
+  (trainedSave(c, key) || (key === 'con' && c.arcana.stone === 'con') ? proficiency(c) : 0) +
   bonusTotal(c, 'saves') +
   bonusTotal(c, `save:${key}`);
-const jackBonus = (c: Character) =>
+export const jackBonus = (c: Character) =>
   c.progression?.classes.some((cl) => cl.classId === 'bard' && cl.level >= 2)
     ? Math.floor(proficiency(c) / 2)
     : 0;
+export const physicalTraining = (c: Character, k: string) =>
+  ['str', 'dex', 'con'].includes(k) && domainPower(c, 'athlete')
+    ? Math.ceil(proficiency(c) / 2)
+    : jackBonus(c);
 export const abilityBonus = (c: Character, key: Ability) =>
   modifier(abilityScore(c, key)) +
   bonusTotal(c, `ability:${key}`) +
   bonusTotal(c, 'checks') +
-  jackBonus(c);
+  physicalTraining(c, key);
 export const skillBonus = (c: Character, key: Skill) =>
   modifier(abilityScore(c, skills[key][1])) +
-  (skillRank(c, key) ? proficiency(c) * skillRank(c, key) : jackBonus(c)) +
+  (skillRank(c, key) ? proficiency(c) * skillRank(c, key) : physicalTraining(c, skills[key][1])) +
   bonusTotal(c, `skill:${key}`) +
   bonusTotal(c, 'checks') +
   bonusTotal(c, `ability:${skills[key][1]}`);
@@ -393,11 +522,12 @@ export function spellDice(c: Character, spell: Spell, slotLevel: number): DiceSp
       (spell.level > 0 ? Math.max(0, slotLevel - spell.level) * spell.upcastDice : 0),
     bonus:
       spell.dice.bonus +
+      (spell.level ? Math.max(0, slotLevel - spell.level) * (spell.flatPerSlot ?? 0) : 0) +
       (spell.addAbility ? modifier(abilityScore(c, spellCastingAbility(c, spell))) : 0),
   };
 }
 
-const spell = (
+export const spell = (
   value: Partial<Spell> & Pick<Spell, 'id' | 'name' | 'level' | 'kind' | 'description'>,
 ): Spell => ({
   school: 'Evocation',
@@ -1219,4 +1349,17 @@ export function starterCharacters(): Character[] {
     .map((s) => structuredClone(s));
   borin.pinned = ['spell:fire-bolt', 'spell:sleep', 'spell:shield', 'weapon:staff'];
   return [lira, borin];
+}
+
+export function usesBlastInvocations(s?: Spell) {
+  return (
+    !!s &&
+    (s.id === 'eldritch-blast' ||
+      s.canonicalId === 'eldritch-blast' ||
+      (s.effectTags.includes('blast-invocations') &&
+        s.kind === 'attack' &&
+        s.level === 0 &&
+        s.separateAttacks === true &&
+        s.targeting.kind === 'creatures'))
+  );
 }

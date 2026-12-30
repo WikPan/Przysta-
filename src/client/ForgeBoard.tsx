@@ -11,19 +11,21 @@ export type Tile = {
   body: ReactNode;
   w?: number;
   h?: number;
-  port?: 'power' | 'pool' | 'die' | 'type';
+  port?: 'spell' | 'power' | 'pool' | 'die' | 'type';
   active?: boolean;
   onSelect?: () => void;
 };
 type Gesture = { start: Point; origin: Point; id: string; wire: boolean };
 export function ForgeBoard({
   tiles,
+  help,
   edges,
   layout,
   move,
   connect,
 }: {
   tiles: Tile[];
+  help?: string;
   edges: [string, string][];
   layout: Layout;
   move: (l: Layout) => void;
@@ -52,14 +54,14 @@ export function ForgeBoard({
     return { x: (e.clientX - box.left) / scale, y: (e.clientY - box.top) / scale };
   };
   const compatible = (a: string, b: string) =>
-    ['power-pool', 'pool-power', 'type-die', 'die-type'].includes(
+    ['spell-spell', 'power-pool', 'pool-power', 'type-die', 'die-type'].includes(
       byId.get(a)?.port + '-' + byId.get(b)?.port,
     );
   function start(e: PointerEvent, id: string, wire = false) {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    if (wire && picked && compatible(picked, id)) {
+    if (wire && picked && id !== picked && compatible(picked, id)) {
       connect(picked, id);
       pick('');
       return;
@@ -75,7 +77,7 @@ export function ForgeBoard({
       const dest = document
         .elementFromPoint(e.clientX, e.clientY)
         ?.closest<HTMLElement>('[data-tile]')?.dataset.tile;
-      if (dest && compatible(gesture.id, dest)) {
+      if (dest && dest !== gesture.id && compatible(gesture.id, dest)) {
         connect(gesture.id, dest);
         pick('');
       } else if (!dest) pick('');
@@ -155,7 +157,8 @@ export function ForgeBoard({
       <p>
         {picked
           ? 'Wskaż podświetlony bloczek, aby połączyć.'
-          : 'Przeciągaj za nagłówki. Połącz kółko zdolności z pulą lub kość z typem obrażeń.'}
+          : (help ??
+            'Przeciągaj za nagłówki. Połącz kółko zdolności z pulą lub kość z typem obrażeń.')}
       </p>
       <div className="fb-frame" ref={frame}>
         <div style={{ width: wide * scale, height: high * scale, overflow: 'hidden' }}>
@@ -198,7 +201,15 @@ export function ForgeBoard({
                   <g
                     key={a + ':' + b}
                     stroke={
-                      r.port === 'pool' ? '#65d8bf' : r.port === 'type' ? '#df9f70' : '#778da7'
+                      r.port === 'spell' && r.id.startsWith('fx')
+                        ? r.active
+                          ? '#ffc579'
+                          : '#62d1bc'
+                        : r.port === 'pool'
+                          ? '#65d8bf'
+                          : r.port === 'type'
+                            ? '#df9f70'
+                            : '#778da7'
                     }
                   >
                     <path d={line(p, q)} />

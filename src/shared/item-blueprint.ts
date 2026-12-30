@@ -4,6 +4,10 @@ import { bladeTags, blockTags } from './item-blocks.js';
 import { readPowers, writePowers, type PowerDraft } from './forge-powers.js';
 
 type PartKey =
+  | 'ward'
+  | 'reservoir'
+  | 'travel'
+  | 'arsenal'
   | 'consumable'
   | 'armorProfile'
   | 'ammo'
@@ -34,6 +38,10 @@ export function unpackItem(i: InventoryItem, w?: Weapon) {
     blocks.push({ kind: 'enhance', value: w.attackBonus });
   }
   for (const kind of [
+    'ward',
+    'reservoir',
+    'travel',
+    'arsenal',
     'consumable',
     'armorProfile',
     'ammo',
@@ -60,6 +68,13 @@ export function assembleItem(base: InventoryItem, source: Weapon | undefined, bl
     ...base,
     bonuses: [],
     features: [],
+    ward: undefined,
+    protection: undefined,
+    travel: undefined,
+    journey: undefined,
+    reservoir: undefined,
+    waterPints: undefined,
+    arsenal: undefined,
     consumable: undefined,
     armorProfile: undefined,
     ammo: undefined,

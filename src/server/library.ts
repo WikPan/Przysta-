@@ -1,3 +1,5 @@
+import { lineageSchema } from '../shared/progression-schema.js';
+import { classes, races } from '../shared/rule-packs.js';
 import { abilityScore } from '../shared/character-extras.js';
 import { randomUUID, randomInt } from 'node:crypto';
 import { z } from 'zod';
@@ -28,6 +30,21 @@ export function libraryCommand(
       old = state.compendium.find((e) => e.id === value.id);
     if (old && old.ownerId !== person.id) throw new RuleError('Możesz zmieniać własne wpisy.');
     if (!old && state.compendium.length >= 1000) throw new RuleError('Limit 1000 wpisów kampanii.');
+    if (value.kind === 'races' || value.kind === 'classes') {
+      const d = lineageSchema.parse(value.data),
+        base = classes.find((cl) => cl.id === d.base);
+      if (
+        (value.kind === 'races') !== (d.type === 'race') ||
+        (d.type === 'race' ? d.base !== 'custom' && !races.some((r) => r.id === d.base) : !base) ||
+        (d.type === 'subclass' &&
+          d.branch !== 'custom' &&
+          !base?.subclasses.some((sub) => sub.id === d.branch))
+      )
+        throw new RuleError('Niezgodny wzorzec postaci.');
+      value.data = d;
+      value.name = d.name;
+      value.tags = d.tags;
+    }
     if (value.kind === 'spell') value.data = spellSchema.parse(value.data);
     if (value.kind === 'item') {
       const extra = value.data;
@@ -57,6 +74,8 @@ export function libraryCommand(
     ? compendiumEntrySchema.parse({ ...input.entry, ownerId: person.id })
     : state.compendium.find((e) => e.id === input.id && (e.ownerId === person.id || e.shared));
   if (!entry) throw new RuleError('Brak dostępu do wpisu.');
+  if (entry.kind === 'classes' || entry.kind === 'races')
+    throw new RuleError('Wybierz ten wpis w kreatorze postaci.');
   if (entry.kind === 'creature') {
     if (person.role !== 'dm') throw new RuleError('Przeciwników wystawia DM.');
     const t = creatureTemplateSchema.parse(entry.data);

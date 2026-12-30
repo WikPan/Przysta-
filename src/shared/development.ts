@@ -1,3 +1,6 @@
+import { hunterChoices } from './oaths.js';
+import { powerList } from './domain-powers.js';
+import { ancestors } from './origins.js';
 import { sniperSpellChoices } from './feat-spells.js';
 import { priorGrowth } from './growth.js';
 import { genieKinds } from './attack-riders.js';
@@ -82,6 +85,42 @@ export function extraLanguageCount(p: Progression) {
   );
 }
 
+export function multiclassSkills(p: Progression) {
+  return p.classes
+    .slice(1)
+    .filter((x) => ['rogue', 'bard', 'ranger'].includes(x.classId))
+    .map(({ classId }) => {
+      const cl = classes.find((x) => x.id === classId)!;
+      return {
+        key: 'multiskill:' + classId,
+        label: cl.name,
+        options: cl.skills.length ? cl.skills : Object.keys(skills),
+      };
+    });
+}
+function addSecondaryTraining(c: Character, p: Progression) {
+  const { armor, weapons, tools } = c.proficiencies;
+  const a = new Set(armor),
+    w = new Set(weapons),
+    t = new Set(tools);
+  for (const { classId: id } of p.classes.slice(1)) {
+    const cl = classes.find((x) => x.id === id)!;
+    for (const tag of cl.armor)
+      if (tag !== 'Ciężki' && (id !== 'barbarian' || tag === 'Tarcze')) a.add(tag);
+    if (['barbarian', 'fighter', 'paladin', 'ranger', 'monk', 'warlock'].includes(id))
+      for (const tag of cl.weapons) w.add(tag);
+    if (id === 'rogue') t.add('Narzędzia złodziejskie');
+    if (id === 'bard' && instrumentChoices.includes(p.choices.multiInstrument?.[0]))
+      t.add(p.choices.multiInstrument[0]);
+  }
+  c.proficiencies.armor = [...a];
+  c.proficiencies.weapons = [...w];
+  c.proficiencies.tools = [...t];
+  for (const { key, options } of multiclassSkills(p)) {
+    const skill = p.choices[key]?.[0];
+    if (options.includes(skill)) c.skillRanks[skill] = Math.max(1, c.skillRanks[skill] ?? 0);
+  }
+}
 export function toolRequirements(p: Progression) {
   const first = p.classes[0].classId,
     bg = backgroundBenefits[p.choices.background?.[0]];
@@ -91,6 +130,13 @@ export function toolRequirements(p: Progression) {
       key: 'dwarfTools',
       label: 'Tool Proficiency krasnoluda',
       options: ['Narzędzia kowalskie', 'Narzędzia piwowara', 'Narzędzia kamieniarskie'],
+      count: 1,
+    });
+  if (first !== 'bard' && p.classes.some((x) => x.classId === 'bard'))
+    requests.push({
+      key: 'multiInstrument',
+      label: 'Instrument barda · multiklasa',
+      options: instrumentChoices,
       count: 1,
     });
   if (first === 'bard')
@@ -233,6 +279,7 @@ export function spellLimits(
   level: number,
   scores: Character['abilities'],
   subclass = '',
+  progression?: Progression,
 ) {
   const ability =
     (
@@ -287,7 +334,15 @@ export function spellLimits(
     : 0;
   return {
     maxLevel,
-    cantrips,
+    cantrips:
+      cantrips +
+      ((
+        progression
+          ? id === 'druid' && powerList(progression).some((x) => x.id === 'landTrick')
+          : subclass === 'land' && level >= 2
+      )
+        ? 1
+        : 0),
     known: third
       ? [0, 0, 3, 4, 4, 4, 5, 6, 6, 7, 8, 8, 9, 10, 10, 11, 11, 11, 12, 13][level - 1]
       : id === 'wizard'
@@ -299,8 +354,28 @@ export function spellLimits(
 }
 
 export function developmentErrors(p: Progression, scores: Character['abilities']) {
-  if (!p.choices.guided?.length) return featChoiceErrors(p);
+  for (const g of hunterChoices) {
+    const values = p.choices['hunt' + g.level];
+    if (values && (values.length !== 1 || !g.keys.includes(values[0])))
+      return ['Nieprawidłowy wybór ' + g.title];
+  }
   const errors: string[] = [...featChoiceErrors(p)];
+  const secondarySkills = multiclassSkills(p);
+  const taken = new Set([
+    ...(p.choices.skills ?? []),
+    ...(p.choices.backgroundSkills ?? []),
+    ...ancestrySkills(p),
+    ...featSkills(p),
+  ]);
+  for (const { key, label, options } of secondarySkills) {
+    const chosen = p.choices[key] ?? [];
+    if (!chosen.length && !p.choices.guided?.length) continue;
+    if (chosen.length !== 1 || !options.includes(chosen[0]) || taken.has(chosen[0]))
+      errors.push(label + ' · wybierz jedną nową biegłość multiklasy.');
+    taken.add(chosen[0]);
+  }
+  if (!p.choices.guided?.length) return errors;
+
   if (
     p.classes.some((cl) => cl.classId === 'warlock' && cl.subclassId === 'genie') &&
     ((p.choices.genieKind?.length ?? 0) !== 1 ||
@@ -323,7 +398,7 @@ export function developmentErrors(p: Progression, scores: Character['abilities']
     if (!key.startsWith('asi:') && new Set(values).size !== values.length)
       errors.push(`Powtórzony wybór: ${key}.`);
   for (const cl of p.classes) {
-    const cap = spellLimits(cl.classId, cl.level, scores, cl.subclassId),
+    const cap = spellLimits(cl.classId, cl.level, scores, cl.subclassId, p),
       known = p.choices[`spells:${cl.classId}`] ?? [],
       prepared = p.choices[`prepared:${cl.classId}`] ?? [];
     const listClass = spellClassId(cl.classId, cl.subclassId);
@@ -347,7 +422,12 @@ export function developmentErrors(p: Progression, scores: Character['abilities']
         ? (cl.level >= 10 ? 2 : 0) + (cl.level >= 14 ? 2 : 0) + (cl.level >= 18 ? 2 : 0)
         : 0;
     const chosen = known.map((id) => spellLists.find((s) => s.id === id));
-    if (chosen.some((s) => !s || !availableClassSpell(cl, s) || s.level > cap.maxLevel))
+    if (
+      chosen.some(
+        (s) =>
+          !s || !availableClassSpell(cl, s, p.choices.genieKind?.[0]) || s.level > cap.maxLevel,
+      )
+    )
       errors.push(`${cl.classId}: zaklęcie spoza listy lub poziomu klasy.`);
     if (chosen.filter((s) => s?.level === 0).length !== cap.cantrips)
       errors.push(`${cl.classId}: wybierz ${cap.cantrips} cantripów.`);
@@ -362,7 +442,7 @@ export function developmentErrors(p: Progression, scores: Character['abilities']
         const s = spellLists.find((s) => s.id === id);
         return (
           !s ||
-          !availableClassSpell(cl, s) ||
+          !availableClassSpell(cl, s, p.choices.genieKind?.[0]) ||
           s.level < 1 ||
           s.level > cap.maxLevel ||
           (cap.book && !known.includes(id))
@@ -397,6 +477,7 @@ export function developmentErrors(p: Progression, scores: Character['abilities']
     errors.push('Wybierz umiejętności z dostępnej listy.');
   const skillCount =
     primary.skillCount +
+    (powerList(p).some((x) => x.id === 'loreSkills') ? 3 : 0) +
     (p.raceId === 'half-elf' ? 2 : p.raceId === 'human' && p.subraceId === 'variant' ? 1 : 0);
   if (
     selectedSkills.length !== skillCount ||
@@ -446,9 +527,7 @@ export function developmentErrors(p: Progression, scores: Character['abilities']
   const classLevel = (id: string) => p.classes.find((cl) => cl.classId === id)?.level ?? 0,
     sorc = classLevel('sorcerer'),
     warlock = classLevel('warlock'),
-    fighter =
-      p.classes.find((cl) => cl.classId === 'fighter' && cl.subclassId === 'battle-master')
-        ?.level ?? 0;
+    fighter = powerList(p).find((x) => x.id === 'superiorityDice')?.rank ?? 0;
   if (sorc >= 3) featureChoice('metamagic', sorc >= 17 ? 4 : sorc >= 10 ? 3 : 2, metamagics);
   if (fighter >= 3)
     featureChoice(
@@ -535,6 +614,7 @@ export function developmentErrors(p: Progression, scores: Character['abilities']
   if (
     expertise.some(
       (k) =>
+        !secondarySkills.some(({ key }) => p.choices[key]?.includes(k)) &&
         !p.choices.skills?.includes(k) &&
         !p.choices.backgroundSkills?.includes(k) &&
         !ancestrySkills(p).includes(k) &&
@@ -569,6 +649,13 @@ export function projectedDevelopmentScores(
 export function applyDevelopment(c: Character, old?: Progression | null) {
   const p = c.progression!;
   applyAncestry(c);
+  if (p.choices.dragonAncestor?.length && !Object.hasOwn(ancestors, p.choices.dragonAncestor[0]))
+    throw Error('Nieznany smoczy przodek.');
+  if (
+    old?.classes.some((v) => v.subclassId === 'draconic-bloodline') &&
+    (old.choices.dragonAncestor?.[0] ?? 'red') !== (p.choices.dragonAncestor?.[0] ?? 'red')
+  )
+    throw Error('Nie można zmienić smoczego przodka podczas awansu.');
   if (
     old?.choices.genieKind?.length &&
     old.choices.genieKind.join() !== (p.choices.genieKind ?? []).join()
@@ -601,7 +688,48 @@ export function applyDevelopment(c: Character, old?: Progression | null) {
         c.abilities[k]++;
       }
     }
+  const domain = p.classes.find((x) => x.classId === 'cleric')?.subclassId;
+  if (domain && ['life', 'war', 'tempest', 'nature'].includes(domain))
+    c.proficiencies.armor = [...new Set([...c.proficiencies.armor, 'Ciężki'])];
+  if (domain === 'war' || domain === 'tempest')
+    c.proficiencies.weapons = [...new Set([...c.proficiencies.weapons, 'Bojowa'])];
+  if (domain === 'knowledge' || domain === 'nature') {
+    const know = domain === 'knowledge';
+    const allowed = know
+      ? ['arcana', 'history', 'nature', 'religion']
+      : ['animalHandling', 'nature', 'survival'];
+    const selected = [
+      ...new Set(
+        (p.choices[know ? 'knowledgeSkills' : 'natureSkill'] ?? []).filter((k) =>
+          allowed.includes(k),
+        ),
+      ),
+    ];
+    const key = know ? 'knowledgeSkills' : 'natureSkill';
+    const granted = [
+      ...new Set([
+        ...(old?.choices[key] ?? []).filter((v) => allowed.includes(v)),
+        ...selected,
+        ...allowed.filter((k) => !c.skillRanks[k]),
+        ...allowed,
+      ]),
+    ].slice(0, know ? 2 : 1);
+    p.choices[key] = granted;
+    for (const k of granted) c.skillRanks[k] = Math.max(c.skillRanks[k] ?? 0, know ? 2 : 1);
+    if (know) {
+      const known = [...c.languages, ...(p.choices.languages ?? [])];
+      const languages = [...new Set([...(p.choices.domainLangs ?? []), ...languageChoices])].filter(
+        (l) => languageChoices.includes(l) && !known.includes(l),
+      );
+      const learned = old?.classes.some((x) => x.subclassId === 'knowledge')
+        ? (old.choices.domainLangs ?? []).filter((l) => languageChoices.includes(l)).slice(0, 2)
+        : languages.slice(0, 2);
+      p.choices.domainLangs = learned;
+      c.languages = [...new Set([...c.languages, ...learned])];
+    }
+  }
   applyFeatDevelopment(c, old);
+  addSecondaryTraining(c, p);
   if (!p.choices.guided?.length) return;
   for (const skill of [...(p.choices.skills ?? []), ...(p.choices.backgroundSkills ?? [])])
     c.skillRanks[skill] = Math.max(1, c.skillRanks[skill] ?? 0);

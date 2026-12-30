@@ -1,3 +1,5 @@
+import { receiveSnapshots } from '../shared/snapshot-stream';
+import { panelSeat } from './companion';
 import {
   connectionProblem,
   SESSION_PROTOCOL,
@@ -26,6 +28,19 @@ export function useSession() {
   useEffect(() => {
     let cancelled = false;
     const start = async () => {
+      const seat = panelSeat();
+      if (seat) {
+        const value = await seat;
+        if (cancelled) return;
+        if (!value) {
+          setStatus('invalid');
+          setError('Nie udało się połączyć okien. Otwórz panel ponownie z mapy.');
+          return;
+        }
+        setCredential(value);
+        setStatus('joining');
+        return;
+      }
       const supplied =
         new URLSearchParams(location.search).get('join') ??
         sessionStorage.getItem('przystan:credential');
@@ -62,7 +77,7 @@ export function useSession() {
   useEffect(() => {
     if (!credential) return;
     const connection = io({
-      auth: { credential, protocol: SESSION_PROTOCOL },
+      auth: { credential, delta: 1, protocol: SESSION_PROTOCOL },
       autoConnect: false,
       transports: ['websocket', 'polling'],
       reconnectionDelay: 700,
@@ -80,7 +95,7 @@ export function useSession() {
       for (const [id] of previews.current)
         if (!next.scene.tokens.some((token) => token.id === id)) previews.current.delete(id);
     };
-    connection.on('session:snapshot', handleSnapshot);
+    receiveSnapshots(connection, handleSnapshot);
     connection.on('session:probe', (acknowledge: () => void) => {
       if (typeof acknowledge === 'function') acknowledge();
     });

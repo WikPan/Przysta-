@@ -1,3 +1,4 @@
+import { attackFeature } from './domain-powers.js';
 import { conditionSuppressed } from './character-extras.js';
 import type { Campaign, Snapshot, Token, RollMode } from './model.js';
 import type { Character, Weapon } from './characters.js';
@@ -106,7 +107,7 @@ export function flankingAlly(s: Table, attackerId: string, targetId: string) {
 }
 export function rogueLevel(c: Character) {
   return c.progression
-    ? (c.progression.classes.find((cl) => cl.classId === 'rogue')?.level ?? 0)
+    ? (attackFeature(c, 'sneakDice')?.rank ?? 0)
     : /^(rogue|łotrzyk)$/i.test(c.className.trim())
       ? c.level
       : 0;

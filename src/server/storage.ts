@@ -6,6 +6,25 @@ import { campaignSchema, type Campaign } from '../shared/model.js';
 import { createCampaign } from './campaign.js';
 import { spellLibrary, starterCharacters } from '../shared/characters.js';
 import { featureLibrary } from '../shared/character-extras.js';
+import { setTimeout as delay } from 'node:timers/promises';
+
+// Windows can briefly deny replacement while another process has the file open.
+// Retry only the filesystem operation, keeping the previous save intact.
+export async function retryFileLock(
+  operation: () => Promise<void>,
+  windows = process.platform === 'win32',
+) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await operation();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (!windows || attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(code ?? ''))
+        throw error;
+      await delay(20 * 2 ** attempt);
+    }
+  }
+}
 
 export async function openStorage(directory: string) {
   await mkdir(directory, { recursive: true });
@@ -14,11 +33,11 @@ export async function openStorage(directory: string) {
     const temporary = `${filename}.tmp`;
     await writeFile(temporary, JSON.stringify(state, null, 2), { encoding: 'utf8', mode: 0o600 });
     try {
-      await copyFile(filename, `${filename}.bak`);
+      await retryFileLock(() => copyFile(filename, `${filename}.bak`));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    await rename(temporary, filename);
+    await retryFileLock(() => rename(temporary, filename));
   };
   let state: Campaign;
   try {

@@ -1,3 +1,7 @@
+import { hunterChoices, oaths } from '../shared/oaths';
+import { lands, circleSpells } from '../shared/traditions';
+import { powerList } from '../shared/domain-powers';
+import { ancestors } from '../shared/origins';
 import { sniperSpellChoices } from '../shared/feat-spells';
 import { SpellChoiceSigil } from './SpellTags';
 import { GrowthChoices } from './GrowthChoices';
@@ -17,6 +21,7 @@ import { spellLists } from '../shared/spell-lists';
 import {
   spellLimits,
   expertiseCount,
+  multiclassSkills,
   developmentErrors,
   extraLanguageCount,
   languageChoices,
@@ -213,6 +218,95 @@ export function DevelopmentChoices({
           Zaklęcia i pozostałe biegłości rozliczacie ręcznie. ASI, featy i blokady podklas nadal
           obowiązują.
         </p>
+      )}
+      {multiclassSkills(p).map(({ key, label, options }) => (
+        <label key={key}>
+          {label} · biegłość multiklasy
+          <select
+            value={p.choices[key]?.[0] ?? ''}
+            onChange={(e) => set(key, e.target.value ? [e.target.value] : [])}
+          >
+            <option value="">Wybierz umiejętność</option>
+            {options.map((id) => (
+              <option key={id} value={id}>
+                {skills[id as keyof typeof skills]?.[0] ?? id}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
+      {!p.choices.guided?.length &&
+        toolRequirements(p)
+          .filter((r) => r.key === 'multiInstrument')
+          .map((r) => (
+            <label key={r.key}>
+              {r.label}
+              <select
+                value={p.choices[r.key]?.[0] ?? ''}
+                onChange={(e) => set(r.key, e.target.value ? [e.target.value] : [])}
+              >
+                <option value="">Wybierz instrument</option>
+                {r.options.map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </label>
+          ))}
+      {hunterChoices
+        .filter((g) => p.classes.some((cl) => cl.subclassId === 'hunter' && cl.level >= g.level))
+        .map((g) => {
+          const k = 'hunt' + g.level,
+            v = p.choices[k]?.[0] ?? g.keys[0];
+          return (
+            <label key={k}>
+              {g.title} · poz. {g.level}
+              <select
+                value={v}
+                disabled={!!previous?.choices[k]?.length}
+                onChange={(e) => set(k, [e.target.value])}
+              >
+                {g.keys.map((id) => (
+                  <option key={id} value={id}>
+                    {oaths.find((x) => x.id === id)?.name}
+                  </option>
+                ))}
+              </select>
+              <small>{oaths.find((x) => x.id === v)?.hint}</small>
+            </label>
+          );
+        })}
+      {powerList(p)
+        .filter((x) => x.id === 'landSpells')
+        .map((x) => (
+          <label key={x.id}>
+            Krąg Ziemi · teren
+            <select
+              value={p.choices.land?.[0] ?? 'Las'}
+              disabled={!!previous?.choices.land?.length}
+              onChange={(e) => set('land', [e.target.value])}
+            >
+              {Object.keys(lands).map((l) => (
+                <option key={l}>{l}</option>
+              ))}
+            </select>
+            <small>{circleSpells(x.rank, p.choices.land?.[0]).join(' · ')}</small>
+          </label>
+        ))}
+      {p.classes.some((cl) => cl.subclassId === 'draconic-bloodline') && (
+        <label>
+          Smoczy przodek
+          <select
+            value={p.choices.dragonAncestor?.[0] ?? 'red'}
+            disabled={!!previous?.choices.dragonAncestor?.length}
+            onChange={(e) => set('dragonAncestor', [e.target.value])}
+          >
+            {Object.entries(ancestors).map(([v, [n, k]]) => (
+              <option key={v} value={v}>
+                {n} · {k}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
       {p.classes.some((cl) => cl.classId === 'warlock' && cl.subclassId === 'genie') && (
         <label>
@@ -425,13 +519,14 @@ export function DevelopmentChoices({
               3,
             )}
           {p.classes.map((cl) => {
-            const cap = spellLimits(cl.classId, cl.level, projected, cl.subclassId),
+            const cap = spellLimits(cl.classId, cl.level, projected, cl.subclassId, p),
               mainSecrets =
                 cl.classId === 'bard'
                   ? (cl.level >= 10 ? 2 : 0) + (cl.level >= 14 ? 2 : 0) + (cl.level >= 18 ? 2 : 0)
                   : 0,
               available = spellLists.filter(
-                (s) => availableClassSpell(cl, s) && s.level <= cap.maxLevel,
+                (s) =>
+                  availableClassSpell(cl, s, p.choices.genieKind?.[0]) && s.level <= cap.maxLevel,
               ),
               filtered = available.filter(
                 (s) =>
@@ -491,6 +586,7 @@ export function DevelopmentChoices({
             'expertise',
             [
               ...new Set([
+                ...multiclassSkills(p).flatMap(({ key }) => p.choices[key] ?? []),
                 ...(p.choices.skills ?? []),
                 ...(p.choices.backgroundSkills ?? []),
                 ...ancestrySkills(p),

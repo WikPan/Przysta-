@@ -1,3 +1,25 @@
+import { finishSteps } from './spell-steps.js';
+import { endRage, advanceTheft } from './martial-rules.js';
+import { proficiency } from '../shared/characters.js';
+import { vesselExit } from './origin-rules.js';
+import { advanceCommands } from './domain-powers.js';
+import { domainPower } from '../shared/domain-powers.js';
+import { traitChoices } from '../shared/hit-traits.js';
+import { designFor, designDie } from '../shared/designs.js';
+import { bondTraining } from '../shared/bonds.js';
+import { forms } from '../shared/called-forms.js';
+import { wardDistance } from '../shared/ward-rules.js';
+import { receiveDamage } from './combat-rules.js';
+import { wardTime, wardDawn } from './ward.js';
+import { tickTravel } from './travel.js';
+import { armDawn } from './strikes.js';
+import { expiredFlight } from './doses.js';
+import { directPower } from './zone-powers.js';
+import { handleCharge, shiftPlane } from './charge-reactions.js';
+import { lightRule } from '../shared/item-light.js';
+import { interruptRegrowth } from '../shared/regeneration.js';
+import { losePart } from './injuries.js';
+import { advanceRegeneration } from './regeneration.js';
 import { mentalKinds, mentalWardReason } from '../shared/mind-ward.js';
 import { syncMindRings } from './mind-rings.js';
 import { ancestryKey } from '../shared/character-extras.js';
@@ -16,7 +38,7 @@ import { wildShape, advanceShapeTime } from './wild-shape.js';
 import { applyBackgroundEquipment } from '../shared/background-equipment.js';
 import { advanceUndeadTime } from './undead.js';
 import { finishDevelopment } from './development.js';
-import { developmentErrors } from '../shared/development.js';
+import { developmentErrors, multiclassSkills } from '../shared/development.js';
 import { applyStartingEquipment } from '../shared/starting-equipment.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -29,10 +51,10 @@ import {
 } from '../shared/progression-schema.js';
 import {
   applyProgression,
+  blankRace,
   classes,
   races,
   validateProgression,
-  hasSubclass,
   classLevel,
 } from '../shared/rule-packs.js';
 import { generatedFeatures, profileHP } from '../shared/character-build.js';
@@ -47,9 +69,16 @@ import { backgrounds } from '../shared/backgrounds.js';
 export const manageSchema = z.object({
   requestId: z.string().uuid(),
   kind: z.enum([
+    'directPower',
+    'absorb',
+    'detonate',
+    'returnPlane',
+    'light',
+    'injury',
     'breakCurse',
     'transformation',
     'calling',
+    'order',
     'experience',
     'wildShape',
     'mindRing',
@@ -59,6 +88,7 @@ export const manageSchema = z.object({
     'configure',
     'rest',
     'dawn',
+    'traitMode',
     'resource',
     'portent',
     'summon',
@@ -67,6 +97,7 @@ export const manageSchema = z.object({
     'import',
   ]),
   ringMode: z.enum(['invisible', 'consent', 'depart', 'probe']).default('consent'),
+  zonePoint: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(),
   itemId: z.string().max(80).default(''),
   mentalKind: z.enum(mentalKinds).default('telepathy'),
   allowed: z.boolean().default(false),
@@ -82,8 +113,14 @@ export const manageSchema = z.object({
   hpValue: z.number().int().min(1).max(30).optional(),
   rest: z.enum(['short', 'long']).default('short'),
   hitDiceSpend: z.record(z.string(), z.number().int().min(0).max(20)).default({}),
+  traitMode: z.enum(['on', 'off', 'fire', 'cold', 'lightning']).optional(),
   resourceId: z.string().max(80).default(''),
-  minutes: z.number().int().min(1).max(1440).optional(),
+  minutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(1440 * 120)
+    .optional(),
   amount: z.number().int().min(1).max(1000).default(1),
   targetId: z.string().max(80).default(''),
   index: z.number().int().min(0).max(2).default(0),
@@ -155,7 +192,7 @@ function fillHistory(
   p.hpHistory = [];
   for (const cl of p.classes)
     for (let i = 0; i < cl.level; i++) {
-      const sides = classes.find((c) => c.id === cl.classId)!.die;
+      const sides = designDie(p, cl.classId, classes.find((c) => c.id === cl.classId)!.die);
       const first = p.hpHistory.length === 0;
       const method = first ? 'maximum' : state.settings.hpMethod;
       const value = first
@@ -169,7 +206,7 @@ function fillHistory(
       p.hpHistory.push({ classId: cl.classId, method, value });
     }
 }
-function addToken(
+export function addToken(
   state: Campaign,
   c: Character,
   kind: 'hero' | 'creature' = 'hero',
@@ -207,7 +244,9 @@ function restoreItem(
   for (const item of c.inventory)
     for (const power of [item.transformation, item.calling])
       if (power && (power.recharge === event || (event === 'long' && power.recharge === 'short')))
-        power.remaining = power.max;
+        power.remaining = power.bond?.restoreDie
+          ? Math.min(power.max, power.remaining + die(power.bond.restoreDie))
+          : power.max;
   for (const item of c.inventory.flatMap(itemPools)) {
     const charges = item.charges;
     if (
@@ -216,6 +255,7 @@ function restoreItem(
       (charges.recharge !== event && !(event === 'long' && charges.recharge === 'short'))
     )
       continue;
+    delete charges.overdraws;
     const previous = charges.remaining;
     if (item.forge && !charges.recovery) {
       charges.remaining = Math.min(charges.max, previous + item.forge.restore);
@@ -255,9 +295,25 @@ export function manageCharacter(
   if (input.kind === 'time') {
     requireDM(person);
     if (state.combat.active) throw new RuleError('Upływ czasu poza walką. Zakończ najpierw walkę.');
+    for (const a of state.characters)
+      if (
+        a.arcana.vessel === a.id &&
+        a.arcana.minutes !== undefined &&
+        (a.arcana.minutes -= input.minutes ?? 60) <= 0
+      )
+        vesselExit(state, a);
     advanceUndeadTime(state, input.minutes ?? 60);
-    advanceShapeTime(state, input.minutes ?? 60);
+    advanceCommands(state, input.minutes ?? 60, die);
+    for (const c of state.characters) advanceTheft(c, input.minutes ?? 60);
     const rounds = (input.minutes ?? 60) * 10;
+    const transformed = new Map(
+      state.characters.map((c) => [c.id, Math.round((c.wildShape?.remainingMinutes ?? 0) * 10)]),
+    );
+    advanceShapeTime(state, input.minutes ?? 60);
+    for (const c of state.characters)
+      advanceRegeneration(state, c, Math.max(0, rounds - (transformed.get(c.id) ?? 0)), die);
+    for (const c of state.characters) tickTravel(state, c, rounds, die);
+    for (const c of state.characters) wardTime(c, rounds);
     advanceItemSummons(state, rounds);
     const expired = state.combat.effects.filter(
       (e) => e.expiresRound !== null && e.expiresRound - state.combat.round <= rounds,
@@ -266,6 +322,7 @@ export function manageCharacter(
       if (con.expiresRound !== null && con.expiresRound - state.combat.round <= rounds)
         endConcentration(state, con.actorId, 'upłynął czas');
     state.combat.effects = state.combat.effects.filter((e) => !expired.some((x) => x.id === e.id));
+    expiredFlight(state, expired, die);
     for (const e of state.combat.effects) if (e.expiresRound !== null) e.expiresRound -= rounds;
     for (const con of state.combat.concentrations)
       if (con.expiresRound !== null) con.expiresRound -= rounds;
@@ -274,6 +331,7 @@ export function manageCharacter(
     );
     for (const zone of state.combat.zones)
       if (zone.expiresRound !== null) zone.expiresRound -= rounds;
+    finishSteps(state, die);
     audit(state, `DM: upłynęło ${input.minutes ?? 60} minut. Efekty czasowe zaktualizowane.`);
     return;
   }
@@ -325,7 +383,19 @@ export function manageCharacter(
   }
   if (input.kind === 'dawn') {
     requireDM(person);
+    for (const pet of [...state.characters]) {
+      const link = pet.summon;
+      if (
+        link?.itemSource &&
+        state.characters
+          .find((x) => x.id === link.parentId)
+          ?.inventory.find((i) => i.id === link.itemSource)?.calling?.bond?.end === 'dawn'
+      )
+        removeSummon(state, pet.id);
+    }
     for (const c of state.characters) {
+      wardDawn(c, die);
+      armDawn(state, c, die);
       restoreItem(state, c, 'dawn', die);
       for (const item of c.inventory) {
         if (!item.quantity || (item.requiresAttunement ? !item.attuned : !itemActive(item)))
@@ -387,10 +457,10 @@ export function manageCharacter(
     assertProfile(state, c.progression, c, false);
     fillHistory(state, c.progression, input.hpValue, die);
     applyProgression(c);
-    const race = races.find((r) => r.id === c.progression!.raceId)!;
+    const race = races.find((r) => r.id === c.progression!.raceId) ?? blankRace;
     c.speed =
-      race.speed +
-      (race.id === 'elf' && c.progression.subraceId === 'wood' ? 5 : 0) +
+      (designFor(c.progression, 'race', race.id)?.speed ??
+        race.speed + (race.id === 'elf' && c.progression.subraceId === 'wood' ? 5 : 0)) +
       (c.progression.feats.includes('mobile') ? 10 : 0);
     c.languages = race.languages;
     const first = classes.find((i) => i.id === c.progression!.classes[0].classId)!;
@@ -411,11 +481,13 @@ export function manageCharacter(
     generatedFeatures(c);
     c.hp = { max: profileHP(c), current: profileHP(c), temp: 0 };
     // Examples remain an explicit library choice; a class does not learn the entire library.
-    c.size = ['halfling', 'gnome'].includes(c.progression.raceId) ? 'small' : 'medium';
+    c.size =
+      designFor(c.progression, 'race', race.id)?.size ??
+      (['halfling', 'gnome'].includes(race.id) ? 'small' : 'medium');
     applyStartingEquipment(c, c.progression.choices.startingEquipment?.[0] ?? 'standard');
     applyBackgroundEquipment(c);
-    if (hasSubclass(c, 'divination'))
-      c.portents = Array.from({ length: classLevel(c, 'wizard') >= 14 ? 3 : 2 }, () => die(20));
+    if (domainPower(c, 'portent'))
+      c.portents = Array.from({ length: domainPower(c, 'morePortent') ? 3 : 2 }, () => die(20));
     c.experience = xpThresholds[c.level - 1];
     state.characters.push(characterSchema.parse(c));
     addToken(state, c);
@@ -464,6 +536,61 @@ export function manageCharacter(
         )
       : undefined;
   const c = soulWearer ?? ownCharacter(state, person, input.characterId);
+  if (input.kind === 'directPower') {
+    if (input.revision !== c.revision) throw new RuleError('Odśwież kartę.');
+    directPower(state, c, input.itemId, input.targetId, die, input.zonePoint);
+    return c.id;
+  }
+  if (input.kind === 'absorb' || input.kind === 'detonate' || input.kind === 'returnPlane') {
+    if (input.revision !== c.revision) throw new RuleError('Odśwież kartę postaci.');
+    if (input.kind === 'returnPlane') {
+      requireDM(person);
+      if (!c.plane) throw new RuleError('Postać jest na mapie.');
+      if (c.arcana.vessel) vesselExit(state, c);
+      else {
+        delete c.arcana.hell;
+        shiftPlane(state, c, '');
+      }
+    } else handleCharge(state, c, input.itemId, input.targetId, input.kind, die);
+    return c.id;
+  }
+  if (input.kind === 'light') {
+    if (input.revision !== c.revision) throw new RuleError('Odśwież kartę postaci.');
+    const item = c.inventory.find((i) => i.id === input.itemId);
+    const rule = item && lightRule(c, item);
+    if (!item || !rule || rule.cost === 'always')
+      throw new RuleError('Nie można przełączyć tego światła.');
+    consumeAction(state, c, rule.cost);
+    item.lit = !item.lit;
+    c.revision++;
+    if (state.combat.active) state.combat.revision++;
+    audit(
+      state,
+      c.name + ' · ' + item.name + (item.lit ? ' · zapalono światło' : ' · zgaszono światło'),
+      [c.id],
+    );
+    return c.id;
+  }
+  if (input.kind === 'injury') {
+    requireDM(person);
+    if (input.revision !== c.revision) throw new RuleError('Odśwież kartę postaci.');
+    if (!input.targetId) {
+      if (!input.name) throw new RuleError('Podaj utraconą część ciała.');
+      losePart(state, c, input.name, die);
+    } else {
+      const wound = c.injuries?.find((i) => i.id === input.targetId);
+      if (!wound) throw new RuleError('Nie znaleziono urazu.');
+      if (input.name) wound.part = input.name;
+      else c.injuries = c.injuries?.filter((i) => i.id !== wound.id);
+      audit(
+        state,
+        c.name + ' · ' + (input.name ? 'Określono uraz' : 'Usunięto uraz') + ' · ' + wound.part,
+        [c.id],
+      );
+      c.revision++;
+    }
+    return;
+  }
   if (input.kind === 'mindRing') {
     if (input.ringMode === 'probe') requireDM(person);
     const item = c.inventory.find(
@@ -532,10 +659,51 @@ export function manageCharacter(
     audit(state, c.name + ' · MG zdjął klątwę z ' + item.name, [c.id]);
     return;
   }
+  if (input.kind === 'order') {
+    const pet = state.characters.find(
+      (p) => p.id === input.targetId && p.summon?.parentId === c.id,
+    );
+    const b = c.inventory.find((i) => i.id === pet?.summon?.itemSource)?.calling?.bond;
+    if (
+      !pet?.summon ||
+      !b ||
+      pet.summon.controllerId !== c.ownerId ||
+      !input.name ||
+      isIncapacitated(state, c.id)
+    )
+      throw new RuleError('Nie możesz wydać tego polecenia.');
+    if (b.range && wardDistance(state, c.id, pet.id) > b.range + 0.01)
+      throw new RuleError('Poza zasięgiem rozkazu.');
+    if (b.order === 'bonus') consumeAction(state, c, 'bonus');
+    else if (state.combat.active && state.combat.currentId !== c.id)
+      throw new RuleError('Poczekaj na swoją turę.');
+    pet.summon.order = input.name;
+    pet.revision++;
+    c.revision++;
+    audit(state, c.name + ' → ' + pet.name + ' · ' + input.name, [c.id, pet.id]);
+    return;
+  }
   const relic = c.inventory.find((i) => i.id === input.targetId);
   const power =
     input.kind === 'transformation' || input.kind === 'calling' ? relic?.[input.kind] : undefined;
-  const template = input.kind === 'calling' ? power?.template : undefined;
+  const b = power?.bond;
+  let template = input.kind === 'calling' ? power?.template : undefined;
+  let profile = power && Object.hasOwn(forms, power.form) ? forms[power.form] : undefined;
+  const focus = (id: string) => {
+    endConcentration(state, c.id);
+    c.concentration = relic!.name;
+    state.combat.concentrations.push({
+      id,
+      actorId: c.id,
+      label: relic!.name,
+      spellId: 'relic-focus',
+      tags: ['bond:' + relic!.id],
+      durationText: power!.minutes + ' min',
+      targetIds: [],
+      area: null,
+      expiresRound: b?.end === 'time' ? state.combat.round + power!.minutes * 10 : null,
+    });
+  };
   const beast = beastForms.find((f) => f.id === power?.form);
   if (input.kind === 'calling' || input.kind === 'transformation') {
     if (!relic || !power || (!beast && !template) || !itemActive(relic))
@@ -548,19 +716,59 @@ export function manageCharacter(
       isIncapacitated(state, c.id)
     )
       throw new RuleError('Brak użyć lub postać nie może teraz aktywować przedmiotu.');
+    if (b?.wait) throw new RuleError('Przedmiot jeszcze się odnawia.');
+    if (b?.training === 'wind' && !bondTraining(c, b))
+      throw new RuleError('Wymagana biegłość w instrumencie dętym.');
+    if (b?.buildDays) {
+      if (state.combat.active) throw new RuleError('Budowa wymaga czasu poza walką.');
+      if (b.building) throw new RuleError('Trwa budowa.');
+      if (!b.progress) {
+        if ((c.slots[b.slotLevel - 1]?.max ?? 0) < b.slotCount) {
+          if (!b.backlash) throw new RuleError('Brak wymaganych slotów.');
+          receiveDamage(
+            state,
+            c,
+            Array.from({ length: b.backlash }, () => die(6)).reduce((a, v) => a + v),
+            () => die(20),
+            'psychic',
+            false,
+            true,
+          );
+          audit(state, 'Brak wymaganych slotów · ' + b.backlash + 'k6 psychicznych', [c.id]);
+          return;
+        }
+        if (c.money.gp < b.gold) throw new RuleError('Za mało złota.');
+        c.money.gp -= b.gold;
+        b.building = b.buildDays * 14400;
+        b.progress = 1;
+        c.revision++;
+        audit(state, 'Rozpoczęto budowę · ' + b.buildDays + ' dni · ' + b.gold + ' gp', [c.id]);
+        return;
+      }
+    }
     if (input.kind === 'transformation') {
       consumeAction(state, c, power.cost);
       power.remaining--;
+      if (b?.control === 'focus') focus(randomUUID());
+      if (b?.days) b.wait = b.days * 14400;
       enterForm(state, c, beast!, power.minutes, relic.id);
       return;
     }
     if (
+      !b?.parallel &&
       state.characters.some((p) => p.summon?.parentId === c.id && p.summon.itemSource === relic.id)
     )
       throw new RuleError('Ten przedmiot ma już aktywne przywołanie.');
   }
   if (input.kind === 'wildShape') {
+    const was = c.wildShape?.itemSource;
     wildShape(state, c, input.classId);
+    if (
+      was &&
+      !c.wildShape &&
+      state.combat.concentrations.some((x) => x.actorId === c.id && x.tags?.includes('bond:' + was))
+    )
+      endConcentration(state, c.id);
     return;
   }
   if (['advance', 'configure'].includes(input.kind)) {
@@ -579,6 +787,15 @@ export function manageCharacter(
       if (!old) throw new RuleError('Najpierw zdefiniuj klasy.');
       if (p.classes.reduce((n, cl) => n + cl.level, 0) !== c.level + 1)
         throw new RuleError('Awans zwiększa łączny poziom dokładnie o 1.');
+      if (old.classes.some((v, i) => p.classes[i]?.classId !== v.classId))
+        throw new RuleError('Awans nie zmienia kolejności wcześniejszych klas.');
+      for (const key of [...multiclassSkills(old).map((v) => v.key), 'multiInstrument']) {
+        if (old.choices[key]?.length && p.choices[key]?.[0] !== old.choices[key][0])
+          throw new RuleError('Awans nie zmienia wybranej biegłości multiklasy.');
+      }
+      for (const d of old.designs ?? [])
+        if (JSON.stringify(designFor(p, d.type, d.base)) !== JSON.stringify(d))
+          throw new RuleError('Nie można zmienić wzorca podczas awansu.');
       for (const cl of old.classes) {
         const next = p.classes.find((n) => n.classId === cl.classId);
         if (cl.subclassId && next?.subclassId !== cl.subclassId)
@@ -586,6 +803,9 @@ export function manageCharacter(
         if (!next || next.level < cl.level || next.level > cl.level + 1)
           throw new RuleError('Nie można usuwać ani obniżać wcześniejszych klas.');
       }
+      for (const k of ['hunt3', 'hunt7', 'hunt11', 'hunt15'])
+        if (old.choices[k]?.[0] && p.choices[k]?.[0] !== old.choices[k][0])
+          throw new RuleError('Awans nie zmienia wcześniejszych wyborów Łowcy.');
       const growth = growthErrors(p, c.abilities, old);
       if (growth.length) throw new RuleError(growth[0]);
       p.hpHistory = structuredClone(old.hpHistory);
@@ -593,7 +813,7 @@ export function manageCharacter(
         (cl) => cl.level > (old.classes.find((o) => o.classId === cl.classId)?.level ?? 0),
       )!;
       if (!gained) throw new RuleError('Wybierz jedną klasę zdobywanego poziomu.');
-      const sides = classes.find((i) => i.id === gained.classId)!.die,
+      const sides = designDie(p, gained.classId, classes.find((i) => i.id === gained.classId)!.die),
         method = state.settings.hpMethod;
       const value =
         method === 'average' ? sides / 2 + 1 : method === 'roll' ? die(sides) : input.hpValue;
@@ -624,6 +844,7 @@ export function manageCharacter(
     generatedFeatures(c);
     c.hp.max = profileHP(c);
     c.hp.current = Math.max(0, c.hp.max - missing);
+    if (!c.hp.current) interruptRegrowth(c);
     c.revision++;
     const token = state.scene.tokens.find((t) => t.id === c.id);
     if (token) token.subtitle = c.className;
@@ -632,6 +853,47 @@ export function manageCharacter(
   }
   if (input.kind === 'rest') {
     if (state.combat.active) throw new RuleError('Odpoczynek jest dostępny poza walką.');
+    delete c.turnUses.boarEndure;
+    if (input.rest === 'long' && c.recoveryPenalty) c.recoveryPenalty--;
+    const host = state.characters.find(
+      (v) => v.id === c.arcana.vessel && domainPower(v, 'sanctuary'),
+    );
+    const sanctuary =
+      input.rest === 'short' && host && c.plane?.name === 'Genie’s Vessel' ? proficiency(host) : 0;
+    const elapsed = input.rest === 'short' ? (sanctuary ? 100 : 600) : 4800;
+    if (c.arcana.minutes !== undefined && (c.arcana.minutes -= elapsed / 10) <= 0)
+      vesselExit(state, c);
+    if (input.rest === 'short' && domainPower(c, 'natureRest'))
+      c.turnUses.naturalRecovery = 'ready';
+    else delete c.turnUses.naturalRecovery;
+    if (sanctuary) audit(state, c.name + ' · Sanctuary Vessel · odpoczynek 10 minut', [c.id]);
+    for (const k of [...state.combat.concentrations])
+      if (
+        k.actorId === c.id &&
+        k.tags?.some((t) => t.startsWith('domain-')) &&
+        k.expiresRound !== null
+      ) {
+        if (k.expiresRound <= state.combat.round + elapsed)
+          endConcentration(state, c.id, 'odpoczynek');
+        else k.expiresRound -= elapsed;
+      }
+    state.combat.effects = state.combat.effects.filter((e) => {
+      if (
+        e.sourceId !== c.id ||
+        !e.tags.some((t) => t.startsWith('domain-')) ||
+        e.expiresRound === null
+      )
+        return true;
+      e.expiresRound -= elapsed;
+      return e.expiresRound > state.combat.round;
+    });
+    if (input.rest === 'long')
+      state.combat.effects = state.combat.effects.filter(
+        (e) => !(e.sourceId === c.id && e.tags.includes('thought-lock')),
+      );
+    tickTravel(state, c, elapsed, die, input.rest === 'long');
+    wardTime(c, elapsed);
+    delete c.hp.restOnly;
     if (input.rest === 'short')
       for (const hd of c.hitDice) {
         const count = input.hitDiceSpend[hd.classId] ?? 0;
@@ -683,10 +945,12 @@ export function manageCharacter(
         budget -= amount;
       }
       endConcentration(state, c.id, 'zakończona odpoczynkiem');
-      c.rage.active = false;
+      endRage(c);
+      c.domainTargets.fatigue = String(Math.max(0, Number(c.domainTargets.fatigue || 0) - 1));
+      if (domainPower(c, 'tranquil')) c.domainTargets.tranquil = 'active';
       c.flight.active = false;
-      if (hasSubclass(c, 'divination')) {
-        c.portents = Array.from({ length: classLevel(c, 'wizard') >= 14 ? 3 : 2 }, () => die(20));
+      if (domainPower(c, 'portent')) {
+        c.portents = Array.from({ length: domainPower(c, 'morePortent') ? 3 : 2 }, () => die(20));
         audit(state, `${c.name}: nowe Portent.`, [c.id], {
           label: 'Portent',
           dice: c.portents,
@@ -706,12 +970,48 @@ export function manageCharacter(
         });
       }
     }
+    delete c.arcana.resistLocked;
+    delete c.arcana.escape;
+    delete c.arcana.eye;
+    if (input.rest === 'long') {
+      c.arcana.channels = 0;
+      c.arcana.ward = null;
+      c.arcana.gazed = [];
+      c.arcana.immuneCharm = [];
+    }
+    const restEffects = state.combat.effects.filter(
+      (e) => e.actorId === c.id && e.dose?.kind === 'flying',
+    );
+    const restRounds = elapsed;
+    state.combat.effects = state.combat.effects.filter(
+      (e) =>
+        !(e.actorId === c.id && e.tags.includes('stench')) &&
+        !(e.sourceId === c.id && e.tags.includes('stench-aura')),
+    );
+    advanceTheft(c, elapsed / 10);
+    state.combat.effects = state.combat.effects.filter((e) => {
+      if (e.actorId !== c.id || !e.tags.includes('potion') || e.expiresRound == null) return true;
+      e.expiresRound -= restRounds;
+      return e.expiresRound > state.combat.round;
+    });
+    expiredFlight(state, restEffects, die);
+    finishSteps(state, die);
+    advanceRegeneration(state, c, restRounds, die);
+    if (sanctuary && Object.values(input.hitDiceSpend).some((n) => n > 0)) {
+      receiveHealing(state, c, sanctuary);
+      audit(state, c.name + ' · Sanctuary Vessel +' + sanctuary + ' PŻ', [c.id]);
+    }
     c.pactSlots.remaining = c.pactSlots.max;
     for (const r of c.resources)
       if (r.recharge === 'short' || (input.rest === 'long' && r.recharge === 'long')) {
         r.remaining = r.max;
         r.active = false;
       }
+    if (input.rest === 'long' && c.arcana.wish) {
+      c.arcana.wish--;
+      const wish = c.resources.find((r) => r.id === 'wish');
+      if (wish && c.arcana.wish) wish.remaining = 0;
+    }
     restoreItem(state, c, input.rest, die);
     if (input.rest === 'long')
       for (const pet of [...state.characters].filter(
@@ -734,6 +1034,9 @@ export function manageCharacter(
     if (!value || !target) throw new RuleError('Wybierz dostępną przepowiednię i widoczny cel.');
     if (state.replacements.some((r) => r.targetId === target.id))
       throw new RuleError('Ten cel ma już zadeklarowane Portent.');
+    if (state.combat.active && c.turnUses.portent)
+      throw new RuleError('Portent już użyte w tej turze.');
+    if (state.combat.active) c.turnUses.portent = 'used';
     state.replacements.push({ id: randomUUID(), sourceId: c.id, targetId: target.id, value });
     c.portents.splice(input.index, 1);
     c.revision++;
@@ -743,12 +1046,25 @@ export function manageCharacter(
     ]);
     return;
   }
+  if (input.kind === 'traitMode') {
+    const t = traitChoices(c).find((x) => x.id === input.resourceId),
+      mode = input.traitMode;
+    if (!t || !mode || (!t.elements && !['on', 'off'].includes(mode)))
+      throw new RuleError('Niedostępna zdolność lub tryb.');
+    c.autoTraits[t.id] = mode;
+    if (mode !== 'off' && ['hadar', 'repel'].includes(t.id))
+      c.autoTraits[t.id === 'hadar' ? 'repel' : 'hadar'] = 'off';
+    c.revision++;
+    return;
+  }
   if (input.kind === 'resource') {
     const r = c.resources.find((r) => r.id === input.resourceId);
     if (!r) throw new RuleError('Nie ma takiego zasobu.');
+    if (r.id === 'natural-recovery' && c.turnUses.naturalRecovery !== 'ready')
+      throw new RuleError('Najpierw ukończ krótki odpoczynek.');
     if (r.id === 'rage' && c.rage.active) {
       consumeAction(state, c, 'bonus');
-      c.rage.active = false;
+      endRage(c);
       r.active = false;
       c.revision++;
       audit(state, `${c.name}: zakończono Rage.`, [c.id]);
@@ -765,8 +1081,16 @@ export function manageCharacter(
       throw new RuleError('Zdejmij ciężki pancerz, aby korzystać z korzyści Rage.');
     consumeAction(state, c, r.cost);
     r.remaining -= input.amount;
+    if (r.id === 'wholeness')
+      receiveHealing(state, c, 3 * (domainPower(c, 'wholeBody')?.rank ?? classLevel(c, 'monk')));
     if (r.id === 'rage') {
       endConcentration(state, c.id, 'zakończona przez Rage');
+      if (domainPower(c, 'frenzy') && c.autoTraits.frenzy === 'on')
+        c.domainTargets.frenzyStart = String(state.combat.round);
+      if (domainPower(c, 'attuneSpirit') && c.domainTargets.attuneSpirit === 'Orzeł') {
+        c.flight.active = true;
+        c.domainTargets.totemFlight = 'yes';
+      }
       c.rage = { active: true, startedRound: state.combat.round, attacked: false, damaged: false };
       r.active = true;
     }
@@ -787,10 +1111,12 @@ export function manageCharacter(
       });
     }
     if (r.id === 'action-surge') {
+      if (domainPower(c, 'chargeStep')) c.turnUses.chargeStep = 'ready';
       const actor = state.combat.actors.find((a) => a.id === c.id);
       if (actor) {
         if (actor.action) throw new RuleError('Najpierw wykorzystaj obecną akcję.');
         actor.action = true;
+        delete c.turnUses.incarnation;
         actor.attackAction = false;
         actor.attacks = c.attacksPerAction;
       }
@@ -802,16 +1128,22 @@ export function manageCharacter(
       };
       r.active = true;
     }
-    if (r.id === 'arcane-recovery') {
+    if (r.id === 'arcane-recovery' || r.id === 'natural-recovery') {
       if (state.combat.active || !input.recoverySlots)
         throw new RuleError('Wybierz odzyskiwane sloty po short rest.');
       const cost = input.recoverySlots.reduce((n, v, i) => n + v * (i + 1), 0);
       if (
-        cost > Math.ceil(classLevel(c, 'wizard') / 2) ||
+        cost >
+          Math.ceil(
+            (r.id === 'natural-recovery'
+              ? (domainPower(c, 'natureRest')?.rank ?? 0)
+              : classLevel(c, 'wizard')) / 2,
+          ) ||
         !cost ||
         input.recoverySlots.slice(5).some(Boolean)
       )
-        throw new RuleError('Nieprawidłowe kręgi Arcane Recovery.');
+        throw new RuleError('Nieprawidłowe kręgi odzyskiwania.');
+      if (r.id === 'natural-recovery') delete c.turnUses.naturalRecovery;
       input.recoverySlots.forEach((v, i) => {
         if (v > c.slots[i].max - c.slots[i].remaining)
           throw new RuleError('Odzyskiwanie przekracza maksimum slotów.');
@@ -833,6 +1165,22 @@ export function manageCharacter(
     return;
   }
   if (input.kind === 'summon' || input.kind === 'calling') {
+    if (b?.group.length) {
+      const key = b.group[die(b.group.length) - 1];
+      if (!Object.hasOwn(forms, key)) throw new RuleError('Nieznana forma.');
+      profile = forms[key];
+      template = profile.template;
+    }
+    const spent = b?.perCharge ? input.amount : 1;
+    if (power && spent > power.remaining) throw new RuleError('Brak ładunków.');
+    const number = b
+      ? spent *
+        Math.max(
+          1,
+          b.count +
+            Array.from({ length: b.dice }, () => die(Number(b.sides))).reduce((a, v) => a + v, 0),
+        )
+      : 1;
     const data =
       template && power
         ? {
@@ -859,144 +1207,214 @@ export function manageCharacter(
           : input.summon;
     if (!data) throw new RuleError('Brak danych summona.');
     if (
-      state.characters.length >= 50 ||
-      state.characters.filter((ch) => ch.summon?.parentId === c.id).length >= 12
+      state.characters.length + number > 50 ||
+      state.characters.filter((ch) => ch.summon?.parentId === c.id).length + number > (b ? 40 : 12)
     )
       throw new RuleError('Limit summonów lub kart.');
     const parsed = rollExpression(data.damage, () => 1);
     if (parsed.groups.length !== 1 || parsed.groups[0].sign !== 1 || parsed.groups[0].sides > 20)
       throw new RuleError('Użyj jednej puli obrażeń, np. 1d6+2.');
-    if (power) {
-      consumeAction(state, c, power.cost);
-      power.remaining--;
+    let controller = c.ownerId;
+    const dm = state.identities.find((x) => x.role === 'dm');
+    const focusId = randomUUID();
+    if (power && relic) {
+      if (
+        b?.bothActions &&
+        state.combat.active &&
+        !state.combat.actors.find((a) => a.id === c.id)?.bonus
+      )
+        throw new RuleError('Potrzebna także akcja dodatkowa.');
+      consumeAction(state, c, b?.bothActions ? 'action' : power.cost);
+      if (b?.bothActions) consumeAction(state, c, 'bonus');
+      power.remaining -= spent;
       c.revision++;
+      if (b) {
+        if (b.control === 'focus' || b.control === 'release') focus(focusId);
+        if (b.days) b.wait = b.days * 14400;
+        if (b.control === 'bottle') {
+          b.result ||= die(100);
+          b.rolls++;
+          audit(
+            state,
+            relic.name +
+              ' · k100 = ' +
+              b.result +
+              ' · ' +
+              (b.result <= 10
+                ? 'atak na właściciela'
+                : b.result > 90
+                  ? '3 życzenia'
+                  : b.rolls > 3
+                    ? 'ucieczka'
+                    : 'służba'),
+            [c.id],
+          );
+          if (b.result <= 10 || b.result > 90 || b.rolls > 3) b.wait = 0;
+          if (b.rolls > 3) return;
+        }
+        if (!bondTraining(c, b))
+          audit(state, relic.name + ' · brak biegłości, przywołani są wrodzy i steruje nimi MG.', [
+            c.id,
+          ]);
+        if (!bondTraining(c, b) || b.control === 'dm' || (b.control === 'bottle' && b.result <= 10))
+          controller = dm?.id ?? controller;
+        if (b.consume) {
+          relic.quantity--;
+          if (!relic.quantity) {
+            relic.equipped = false;
+            relic.attuned = false;
+          } else power.remaining = power.max;
+          b.progress = 0;
+        }
+      }
     }
-    const pet = blankCharacter(randomUUID(), c.ownerId, data.name);
-    pet.summon = {
-      controllerId: c.ownerId,
-      parentId: c.id,
-      initiativeMode: data.mode,
-      expiresOn: data.expiresOn,
-    };
-    pet.hp = { current: data.hp, max: data.hp, temp: 0 };
-    pet.speed = data.speed;
-    pet.armor = { ...pet.armor, base: data.ac, addDex: false, label: 'Pancerz summona' };
-    pet.className = 'Summon';
-    pet.weapons = [
-      {
-        id: 'summon-attack',
-        name: 'Atak summona',
-        ability: 'str',
-        proficient: false,
-        equipped: true,
-        attackBonus: data.attack,
-        damage: {
-          count: parsed.groups[0].dice.length,
-          sides: String(parsed.groups[0].sides) as '6',
-          bonus: parsed.bonus,
-          type: 'Fizyczne',
-        },
-        range: '5 stóp',
-      },
-    ];
-    if (power && beast && relic) {
-      pet.summon.itemSource = relic.id;
-      pet.summon.remainingRounds = power.minutes * 10;
-      pet.creatureType = 'beast';
-      pet.size = beast.size;
-      pet.flight.active = !!beast.fly;
-      pet.attacksPerAction = beast.attacks;
-      Object.assign(pet.abilities, { str: beast.str, dex: beast.dex, con: beast.con });
-      pet.weapons[0].ability = beast.ability;
-      const mod = modifier(pet.abilities[beast.ability]);
-      pet.weapons[0].attackBonus = beast.attack - mod;
-      pet.weapons[0].damage = {
-        count: beast.dice,
-        sides: beast.sides,
-        bonus: beast.damage - mod,
-        type: beast.id === 'cat' ? 'slashing' : 'piercing',
+    let first = '';
+    for (let n = 0; n < number; n++) {
+      const pet = blankCharacter(
+        randomUUID(),
+        controller,
+        number > 1 ? data.name.slice(0, 55) + ' ' + (n + 1) : data.name,
+      );
+      first ||= pet.id;
+      pet.summon = {
+        controllerId: controller,
+        parentId: c.id,
+        initiativeMode: data.mode,
+        expiresOn: data.expiresOn,
       };
-      pet.notes = beast.notes;
-    }
-    if (template && power && relic) {
-      pet.summon.itemSource = relic.id;
-      pet.summon.remainingRounds = power.minutes * 10;
-      pet.creatureType =
-        power.form === 'undead' || power.form === 'beast' || power.form === 'humanoid'
-          ? power.form
-          : 'other';
-      pet.abilities = { ...template.abilities };
-      pet.weapons = structuredClone(template.weapons);
-      pet.notes = template.description;
-      pet.features = [
+      pet.hp = { current: data.hp, max: data.hp, temp: domainPower(c, 'durable') ? 30 : 0 };
+      pet.speed = data.speed;
+      pet.armor = { ...pet.armor, base: data.ac, addDex: false, label: 'Pancerz summona' };
+      pet.className = 'Summon';
+      pet.weapons = [
         {
-          id: 'template-resistances',
-          name: 'Odporności przywołania',
-          source: 'custom',
-          enabled: true,
-          description: 'Z kompendium',
-          immuneConditions: [],
-          advantageConditions: [],
-          immuneTags: [],
-          damageResistances: template.resistances,
-          nonmagicalResistances: template.nonmagicalResistances,
+          id: 'summon-attack',
+          name: 'Atak summona',
+          ability: 'str',
+          proficient: false,
+          equipped: true,
+          attackBonus: data.attack,
+          damage: {
+            count: parsed.groups[0].dice.length,
+            sides: String(parsed.groups[0].sides) as '6',
+            bonus: parsed.bonus,
+            type: 'Fizyczne',
+          },
+          range: '5 stóp',
         },
       ];
-    }
-    pet.pinned = pet.weapons.map((w) => 'weapon:' + w.id);
-    state.characters.push(pet);
-    addToken(state, pet, 'creature', c.id);
-    if (power) {
-      const origin = state.scene.tokens.find((t) => t.id === c.id);
-      const token = state.scene.tokens.at(-1)!;
-      if (origin) {
-        const size = state.scene.grid.size;
-        outer: for (let radius = 1; radius <= 6; radius++)
-          for (let dx = -radius; dx <= radius; dx++)
-            for (let dy = -radius; dy <= radius; dy++) {
-              if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
-              const point = snapPosition(
-                { x: origin.x + dx * size, y: origin.y + dy * size },
-                state.scene,
-              );
-              if (
-                !state.scene.tokens.some(
-                  (t) => t !== token && Math.hypot(t.x - point.x, t.y - point.y) < size - 0.01,
-                )
-              ) {
-                Object.assign(token, point);
-                break outer;
+      if (power && beast && relic) {
+        pet.summon.itemSource = relic.id;
+        pet.summon.remainingRounds = power.minutes * 10;
+        pet.creatureType = 'beast';
+        pet.size = beast.size;
+        pet.flight.active = !!beast.fly;
+        pet.attacksPerAction = beast.attacks;
+        Object.assign(pet.abilities, { str: beast.str, dex: beast.dex, con: beast.con });
+        pet.weapons[0].ability = beast.ability;
+        const mod = modifier(pet.abilities[beast.ability]);
+        pet.weapons[0].attackBonus = beast.attack - mod;
+        pet.weapons[0].damage = {
+          count: beast.dice,
+          sides: beast.sides,
+          bonus: beast.damage - mod,
+          type: beast.id === 'cat' ? 'slashing' : 'piercing',
+        };
+        pet.notes = beast.notes;
+      }
+      if (template && power && relic) {
+        pet.summon.itemSource = relic.id;
+        pet.summon.remainingRounds = power.minutes * 10;
+        pet.creatureType =
+          power.form === 'undead' || power.form === 'beast' || power.form === 'humanoid'
+            ? power.form
+            : 'other';
+        pet.abilities = { ...template.abilities };
+        pet.weapons = structuredClone(template.weapons);
+        pet.notes = template.description;
+        pet.features = [
+          {
+            id: 'template-resistances',
+            name: 'Odporności przywołania',
+            source: 'custom',
+            enabled: true,
+            description: 'Z kompendium',
+            immuneConditions: [],
+            advantageConditions: [],
+            immuneTags: [],
+            damageResistances: template.resistances,
+            nonmagicalResistances: template.nonmagicalResistances,
+          },
+        ];
+      }
+      if (b && relic) {
+        if (profile && template) pet.creatureType = profile.type;
+        if (profile && template && pet.creatureType === 'elemental')
+          pet.ancestry = b.group.length ? template.name : power!.form;
+        pet.attacksPerAction = b.group.length && profile ? profile.multi : b.multi;
+        if (template) pet.flight.active = b.group.length && profile ? profile.flight : b.flight;
+        if (b.end !== 'time') delete pet.summon.remainingRounds;
+        if (b.control === 'focus') pet.summon.expiresOn = 'concentration';
+        if (b.control === 'release') pet.summon.itemSource = 'elemental:' + focusId;
+        if (b.control === 'bottle' && b.result <= 10) pet.summon.remainingRounds = 5;
+        if (b.control === 'focus' || b.control === 'release')
+          state.combat.concentrations.find((x) => x.id === focusId)!.targetIds.push(pet.id);
+      }
+      pet.pinned = pet.weapons.map((w) => 'weapon:' + w.id);
+      state.characters.push(pet);
+      addToken(state, pet, 'creature', c.id);
+      if (power || input.kind === 'summon') {
+        const origin = state.scene.tokens.find((t) => t.id === c.id);
+        const token = state.scene.tokens.at(-1)!;
+        if (origin) {
+          const size = state.scene.grid.size;
+          outer: for (let radius = 1; radius <= 6; radius++)
+            for (let dx = -radius; dx <= radius; dx++)
+              for (let dy = -radius; dy <= radius; dy++) {
+                if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+                const point = snapPosition(
+                  { x: origin.x + dx * size, y: origin.y + dy * size },
+                  state.scene,
+                );
+                if (
+                  !state.scene.tokens.some(
+                    (t) => t !== token && Math.hypot(t.x - point.x, t.y - point.y) < size - 0.01,
+                  )
+                ) {
+                  Object.assign(token, point);
+                  break outer;
+                }
               }
-            }
+        }
       }
-    }
-    if (state.combat.active) {
-      const parent = state.combat.actors.find((a) => a.id === c.id);
-      if (!parent) throw new RuleError('Właściciel musi uczestniczyć w walce.');
-      const actor = {
-        bonusSpell: false,
-        incompatibleSpell: false,
-        id: pet.id,
-        initiative:
-          data.mode === 'after-owner' ? parent.initiative : die(20) + modifier(pet.abilities.dex),
-        action: true,
-        bonus: true,
-        reaction: true,
-        attacks: pet.attacksPerAction,
-        attackAction: false,
-        moved: 0,
-        turnStart: null,
-      };
-      const index = state.combat.actors.findIndex((a) => a.id === c.id);
-      if (data.mode === 'after-owner') state.combat.actors.splice(index + 1, 0, actor);
-      else {
-        state.combat.actors.push(actor);
-        state.combat.actors.sort((a, b) => b.initiative - a.initiative);
+      if (state.combat.active) {
+        const parent = state.combat.actors.find((a) => a.id === c.id);
+        if (!parent) throw new RuleError('Właściciel musi uczestniczyć w walce.');
+        const actor = {
+          bonusSpell: false,
+          incompatibleSpell: false,
+          id: pet.id,
+          initiative:
+            data.mode === 'after-owner' ? parent.initiative : die(20) + modifier(pet.abilities.dex),
+          action: true,
+          bonus: true,
+          reaction: true,
+          attacks: pet.attacksPerAction,
+          attackAction: false,
+          moved: 0,
+          turnStart: null,
+        };
+        const index = state.combat.actors.findIndex((a) => a.id === c.id);
+        if (data.mode === 'after-owner') state.combat.actors.splice(index + 1, 0, actor);
+        else {
+          state.combat.actors.push(actor);
+          state.combat.actors.sort((a, b) => b.initiative - a.initiative);
+        }
+        state.combat.revision++;
       }
-      state.combat.revision++;
+      audit(state, `${c.name}: przywołano ${pet.name}.`, [c.id, pet.id]);
     }
-    audit(state, `${c.name}: przywołano ${pet.name}.`, [c.id, pet.id]);
-    return pet.id;
+    return first;
   }
   if (input.kind === 'dismiss') {
     const pet = state.characters.find(
@@ -1004,9 +1422,17 @@ export function manageCharacter(
     );
     if (!pet || (person.role !== 'dm' && pet.summon?.controllerId !== person.id))
       throw new RuleError('Nie kontrolujesz tego summona.');
+    if (pet.summon?.projection) throw new RuleError('Odwołaj echo przez Manifest Echo.');
     if (state.combat.currentId === pet.id)
       throw new RuleError('Zakończ turę summona przed jego usunięciem.');
-    removeSummon(state, pet.id);
+    const bond = c.inventory.find((i) => i.id === pet.summon?.itemSource)?.calling?.bond;
+    if (bond?.bonusReturn) consumeAction(state, c, 'bonus');
+    if (
+      pet.summon?.expiresOn === 'concentration' ||
+      pet.summon?.itemSource?.startsWith('elemental:')
+    )
+      endConcentration(state, c.id);
+    if (state.characters.includes(pet)) removeSummon(state, pet.id);
     audit(state, `${c.name}: odwołano ${pet.name}.`, [c.id]);
     return;
   }

@@ -1,3 +1,9 @@
+import { weatherNames } from '../shared/weather';
+import { attackManeuvers } from '../shared/martial';
+import { DomainPanel } from './DomainPanel';
+import { ClassMeter } from './ClassMeter';
+import { guardAC } from '../shared/ward-rules';
+import { LightControls } from './LightControls';
 import { itemSpell, itemPowers } from '../shared/magic-items';
 import { rogueLevel } from '../shared/combat-awareness';
 import { itemUseKey, ruleText } from '../shared/item-rules';
@@ -5,7 +11,8 @@ import { itemActive, offhandEligible } from '../shared/character-extras';
 import { ArcaneSigil } from './ArcaneSigil';
 import { metamagicEligible, metamagicNames, metamagicCost, type Metamagic } from '../shared/magic';
 import { SpellSigil } from './SpellTags';
-import { genieKind, wrathAvailable } from '../shared/attack-riders';
+import { traitChoices, enabledTrait } from '../shared/hit-traits';
+import { Orbit, Magnet, Wind, Flame, Dices, Sparkles as TraitStar } from 'lucide-react';
 import { useState } from 'react';
 import { PanelGrip } from './TableTools';
 import {
@@ -66,6 +73,9 @@ const conditionIcons = {
   flying: Shield,
   hidden: EyeOff,
   healingBlocked: Heart,
+  itemEffect: Sparkles,
+  jumpSpell: ArrowDown,
+  domain: Sparkles,
   shocked: Zap,
 };
 export function StatusIcon({ condition, label }: { condition: Condition; label?: string }) {
@@ -163,7 +173,10 @@ export function CombatPanel({
     combat = s.combat,
     dm = s.me.role === 'dm';
   const { send, busy } = useCombatCommand(session, notify);
+  const responders = s.characters.filter((v) => combat.legendaryPause && v.turnUses.legendWindow);
   const c =
+    responders.find((v) => v.id === selected) ??
+    responders[0] ??
     s.characters.find((c) => c.id === selected && combat.actors.some((a) => a.id === c.id)) ??
     s.characters.find((c) => c.id === combat.currentId) ??
     s.characters.find((c) => combat.actors.some((a) => a.id === c.id));
@@ -190,9 +203,11 @@ export function CombatPanel({
     [magical, setMagical] = useState(false),
     [rounds, setRounds] = useState(0);
   const [initiative, setInitiative] = useState('');
+  const [ground, setGround] = useState({ x: 0, y: 0, feet: 15, dc: 10 });
   const [damageType, setDamageType] = useState('');
-  const turnName =
-    combat.phase === 'initiative'
+  const turnName = combat.legendaryPause
+    ? 'Akcja legendarna · ' + (responders.map((v) => v.name).join(', ') || 'oczekiwanie')
+    : combat.phase === 'initiative'
       ? 'Zatwierdź inicjatywę'
       : (s.scene.tokens.find((t) => t.id === combat.currentId)?.name ?? 'Ukryta jednostka');
   const resource = async (kind: string, value: number) => {
@@ -216,7 +231,9 @@ export function CombatPanel({
         <span className="combat-live" />
         <div className="turn-caption">
           <strong>RUNDA {combat.round}</strong>
-          <small>Tura: {turnName}</small>
+          <small title={turnName}>
+            {combat.phase === 'initiative' ? 'Zatwierdź inicjatywę' : 'Tura: ' + turnName}
+          </small>
         </div>
         <button
           className="icon-button"
@@ -313,6 +330,11 @@ export function CombatPanel({
                       ),
                   )}
                 </div>
+                <div className="class-meters">
+                  {['pact', 'ki', 'superiority'].map((id) => (
+                    <ClassMeter c={c} id={id} key={id} />
+                  ))}
+                </div>
                 <div className="combat-budgets">
                   {(['action', 'bonus', 'reaction'] as const).map((key, i) => (
                     <button
@@ -334,46 +356,162 @@ export function CombatPanel({
                     </button>
                   ))}
                 </div>
-                {(dm || s.characters.some((c) => c.id === combat.currentId)) && (
+                {(dm ||
+                  (!combat.legendaryPause &&
+                    s.characters.some((c) => c.id === combat.currentId))) && (
                   <button
                     className="button primary wide next-turn"
-                    aria-label={dm ? 'Następna tura' : 'Zakończ turę'}
+                    aria-label={
+                      combat.legendaryPause
+                        ? 'Pomiń pozostałe akcje legendarne'
+                        : dm
+                          ? 'Następna tura'
+                          : 'Zakończ turę'
+                    }
                     disabled={busy || combat.phase === 'initiative'}
                     onClick={() => void send({ kind: 'next' })}
                   >
-                    {dm ? 'Następna tura' : 'Zakończ turę'} →
+                    {combat.legendaryPause
+                      ? 'Pomiń pozostałe akcje legendarne'
+                      : dm
+                        ? 'Następna tura'
+                        : 'Zakończ turę'}{' '}
+                    →
                   </button>
                 )}
-                <div className="resource-chips" aria-label="Pozostałe zasoby">
-                  {c.resources.map((r) => (
-                    <span
-                      key={r.id}
-                      className={r.remaining ? '' : 'empty'}
-                      title={
-                        r.description +
-                        ' · ' +
-                        {
-                          short: 'krótki odpoczynek',
-                          long: 'długi odpoczynek',
-                          dawn: 'świt',
-                          none: 'ręcznie',
-                        }[r.recharge]
-                      }
+                {dm && !combat.legendaryPause && (
+                  <details className="domains">
+                    <summary>Teren i pogoda</summary>
+                    <label>
+                      Prognoza na 24 godziny
+                      <select
+                        value={combat.weather ?? 'bezchmurnie'}
+                        onChange={(e) =>
+                          void send({
+                            kind: 'terrain',
+                            terrain: 'weather',
+                            weather: e.target.value,
+                          })
+                        }
+                      >
+                        {weatherNames.map((w) => (
+                          <option key={w}>{w}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      className="button"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void send({ kind: 'terrain', terrain: 'apply-weather' })}
                     >
-                      {r.name}{' '}
-                      <b>
-                        {r.remaining}/{r.max === 999 ? '∞' : r.max}
-                      </b>
-                    </span>
-                  ))}
-                  {c.pactSlots.max > 0 && (
-                    <span>
-                      Pakt · krąg {c.pactSlots.level}{' '}
-                      <b>
-                        {c.pactSlots.remaining}/{c.pactSlots.max}
-                      </b>
-                    </span>
-                  )}
+                      Zastosuj prognozę
+                    </button>
+                    <small>
+                      Teraz · {combat.currentWeather ?? 'bezchmurnie'}. Mgła ogranicza widok do 5
+                      stóp. Deszcz gasi ogniska. Wiatr utrudnia ataki dystansowe. Burza łączy deszcz
+                      i wiatr. Śnieg spowalnia. Mróz i zamieć wymagają obrony KON co godzinę. Zamieć
+                      łączy śnieg i wiatr z widocznością 10 stóp. Ulewa i burza ograniczają widok do
+                      30 stóp.
+                    </small>
+                    <small>Środek względem {c.name}. X w prawo, Y w dół.</small>
+                    <div className="copy-point">
+                      {(['x', 'y', 'feet'] as const).map((k) => (
+                        <label key={k}>
+                          {k === 'feet' ? 'Bok (stopy)' : k.toUpperCase() + ' (pola)'}
+                          <input
+                            type="number"
+                            style={{ width: '100%' }}
+                            value={ground[k]}
+                            onChange={(e) => setGround({ ...ground, [k]: Number(e.target.value) })}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <label>
+                      ST lodu · Akrobatyka
+                      <input
+                        type="number"
+                        min={1}
+                        max={30}
+                        value={ground.dc}
+                        onChange={(e) => setGround({ ...ground, dc: +e.target.value })}
+                      />
+                    </label>
+                    {(
+                      ['water', 'rough', 'stone', 'gap', 'fog', 'snow', 'ice', 'shelter'] as const
+                    ).map((terrain) => (
+                      <button
+                        type="button"
+                        className="button"
+                        disabled={busy}
+                        key={terrain}
+                        onClick={() =>
+                          void send({
+                            kind: 'terrain',
+                            terrain,
+                            actorId: c.id,
+                            offset: { x: ground.x, y: ground.y },
+                            value: ground.feet,
+                            slipDC: terrain === 'ice' ? ground.dc : undefined,
+                          })
+                        }
+                      >
+                        {
+                          {
+                            water: '+ Woda',
+                            fog: '+ Mgła',
+                            snow: '+ Zaspa',
+                            ice: '+ Lód',
+                            shelter: '+ Schronienie',
+                            rough: '+ Trudny teren',
+                            stone: '+ Skała',
+                            gap: '+ Szczelina',
+                          }[terrain]
+                        }
+                      </button>
+                    ))}
+                    {combat.zones
+                      .filter((z) => z.spellId?.startsWith('terrain-'))
+                      .map((z) => (
+                        <button
+                          type="button"
+                          className="button"
+                          key={z.id}
+                          onClick={() => void send({ kind: 'removeZone', id: z.id })}
+                        >
+                          Usuń · {z.label} · {z.area.sizeFeet}′ (
+                          {Math.floor(z.area.x / s.scene.grid.size)},{' '}
+                          {Math.floor(z.area.y / s.scene.grid.size)})
+                        </button>
+                      ))}
+                  </details>
+                )}
+                <LightControls session={session} c={c} notify={notify} />
+                <div className="resource-chips" aria-label="Pozostałe zasoby">
+                  {c.resources
+                    .filter((r) => !['ki', 'superiority'].includes(r.id))
+                    .map((r) => (
+                      <span
+                        key={r.id}
+                        className={r.remaining ? '' : 'empty'}
+                        title={
+                          r.description +
+                          ' · ' +
+                          {
+                            short: 'krótki odpoczynek',
+                            long: 'długi odpoczynek',
+                            dawn: 'świt',
+                            none: 'ręcznie',
+                          }[r.recharge]
+                        }
+                      >
+                        {r.name}{' '}
+                        <b>
+                          {r.remaining}/{r.max === 999 ? '∞' : r.max}
+                        </b>
+                      </span>
+                    ))}
                   {rogueLevel(c) > 0 && (
                     <span>
                       Sneak Attack{' '}
@@ -421,34 +559,75 @@ export function CombatPanel({
                 notify={notify}
                 intent={intent}
               />
-              {genieKind(c) || c.progression?.choices.invocations?.includes('Grasp of Hadar') ? (
-                <div className="class-glance">
-                  {genieKind(c) && (
-                    <div>
-                      Genie’s Wrath · {genieKind(c)}{' '}
-                      <b>
-                        {wrathAvailable(s, c)
-                          ? 'Gotowe'
-                          : combat.currentId === c.id
+
+              <DomainPanel key={'domain-' + c.id} c={c} session={session} notify={notify} />
+              <div className="hit-tiles">
+                {traitChoices(c).map((t) => {
+                  const used = t.own && !!c.turnUses[t.id],
+                    on = enabledTrait(c, t);
+                  const Icon =
+                    (
+                      { hadar: Magnet, repel: Wind, genieWrath: Flame, agonizing: Orbit } as Record<
+                        string,
+                        typeof Magnet
+                      >
+                    )[t.id] ?? (t.dice ? Dices : TraitStar);
+                  const change = async (mode: string) => {
+                    try {
+                      await session.request('character:manage', {
+                        requestId: createId(),
+                        characterId: c.id,
+                        kind: 'traitMode',
+                        resourceId: t.id,
+                        traitMode: mode,
+                      });
+                    } catch (e) {
+                      notify((e as Error).message);
+                    }
+                  };
+                  return (
+                    <div key={t.id} className={used ? 'spent' : ''}>
+                      <button
+                        type="button"
+                        aria-pressed={on}
+                        title={t.hint}
+                        aria-label={t.name}
+                        disabled={used}
+                        onClick={() => void change(on ? 'off' : 'on')}
+                      >
+                        <Icon size={16} />
+                        <span>{t.name}</span>
+                        <small>
+                          {used
                             ? 'Wykorzystano'
-                            : 'Poza turą'}
-                      </b>
+                            : !on
+                              ? 'Wył.'
+                              : t.own && combat.currentId !== c.id
+                                ? 'W swojej turze'
+                                : 'Auto'}
+                        </small>
+                      </button>
+                      {t.elements && (
+                        <select
+                          aria-label="Żywioł Divine Strike"
+                          disabled={used}
+                          value={
+                            ['fire', 'cold', 'lightning'].includes(c.autoTraits[t.id])
+                              ? c.autoTraits[t.id]
+                              : 'cold'
+                          }
+                          onChange={(e) => void change(e.target.value)}
+                        >
+                          <option value="cold">Zimno</option>
+                          <option value="fire">Ogień</option>
+                          <option value="lightning">Błyskawice</option>
+                        </select>
+                      )}
+                      <span role="tooltip">{t.hint}</span>
                     </div>
-                  )}
-                  {c.progression?.choices.invocations?.includes('Grasp of Hadar') && (
-                    <div>
-                      Grasp of Hadar{' '}
-                      <b>
-                        {c.turnUses.hadar
-                          ? 'Wykorzystano'
-                          : combat.currentId === c.id
-                            ? 'Gotowe'
-                            : 'Poza turą'}
-                      </b>
-                    </div>
-                  )}
-                </div>
-              ) : null}
+                  );
+                })}
+              </div>
               <div className="combat-statuses">
                 {combat.effects
                   .filter((e) => e.actorId === c.id)
@@ -503,15 +682,7 @@ export function CombatPanel({
                       </button>
                     ))}
                   {dice?.selections
-                    .filter((m) =>
-                      [
-                        'Precision Attack',
-                        'Trip Attack',
-                        'Menacing Attack',
-                        'Disarming Attack',
-                        'Pushing Attack',
-                      ].includes(m),
-                    )
+                    .filter((m) => (attackManeuvers as readonly string[]).includes(m))
                     .map((m) => (
                       <button
                         key={m}
@@ -569,6 +740,19 @@ export function CombatPanel({
                         </span>
                       </button>
                     ))}
+                {session.snapshot?.combat.effects.some(
+                  (e) => e.actorId === c.id && e.tags.includes('alter-claws'),
+                ) && (
+                  <button
+                    className="combat-action empowered"
+                    disabled={busy}
+                    onClick={() =>
+                      intent({ characterId: c.id, kind: 'weapon', key: 'alter-claws' })
+                    }
+                  >
+                    Alter Self · Pazury +1 · 1k6
+                  </button>
+                )}
                 {c.weapons
                   .filter((w) => w.equipped)
                   .map((w) => (
@@ -590,7 +774,20 @@ export function CombatPanel({
                       />
                       <span>
                         {w.name}
-                        <small>Akcja Atak</small>
+                        <small>
+                          {c.turnUses.commandDie
+                            ? 'Commander’s Strike · reakcja'
+                            : c.turnUses.battleMagic && actor.bonus && !actor.action
+                              ? 'Atak po czarze · bonus'
+                              : c.rage.active &&
+                                  Number(c.domainTargets.frenzyStart) < s.combat.round &&
+                                  actor.bonus &&
+                                  !actor.action &&
+                                  !actor.attacks &&
+                                  !w.ranged
+                                ? 'Frenzy · bonus'
+                                : 'Akcja Atak'}
+                        </small>
                       </span>
                       <b>Atak →</b>
                     </button>
@@ -612,7 +809,10 @@ export function CombatPanel({
                           key={i.id + ':' + spell.id}
                           className="combat-action"
                           disabled={
-                            busy || (pool.remaining < (i.chargeCasting?.baseCost ?? 1) && !slot)
+                            busy ||
+                            (!pool.risk &&
+                              pool.remaining < (i.chargeCasting?.baseCost ?? 1) &&
+                              !slot)
                           }
                           onClick={() =>
                             intent({
@@ -630,6 +830,10 @@ export function CombatPanel({
                             {spell.name}
                             <small>
                               {i.name} ·{' '}
+                              {i.chargeCasting?.baseCost === 0
+                                ? 'bez limitu'
+                                : 'koszt ' + (i.chargeCasting?.baseCost ?? 1)}{' '}
+                              ·
                               {itemPowers(c.inventory.find((v) => v.id === i.id)!).filter(
                                 (v) => v.charges === pool,
                               ).length > 1
@@ -647,7 +851,9 @@ export function CombatPanel({
                             </small>
                           </span>
                           <b>
-                            {pool.remaining}/{pool.max}
+                            {i.chargeCasting?.baseCost === 0
+                              ? '∞'
+                              : pool.remaining + '/' + pool.max}
                           </b>
                         </button>
                       );
@@ -925,14 +1131,27 @@ export function CombatPanel({
             </>
           ) : (
             <>
-              {(dm || s.characters.some((c) => c.id === combat.currentId)) && (
+              {(dm ||
+                (!combat.legendaryPause &&
+                  s.characters.some((c) => c.id === combat.currentId))) && (
                 <button
                   className="button primary wide next-turn"
-                  aria-label={dm ? 'Następna tura' : 'Zakończ turę'}
+                  aria-label={
+                    combat.legendaryPause
+                      ? 'Pomiń pozostałe akcje legendarne'
+                      : dm
+                        ? 'Następna tura'
+                        : 'Zakończ turę'
+                  }
                   disabled={busy || combat.phase === 'initiative'}
                   onClick={() => void send({ kind: 'next' })}
                 >
-                  {dm ? 'Następna tura' : 'Zakończ turę'} →
+                  {combat.legendaryPause
+                    ? 'Pomiń pozostałe akcje legendarne'
+                    : dm
+                      ? 'Następna tura'
+                      : 'Zakończ turę'}{' '}
+                  →
                 </button>
               )}
               <p className="field-note">
@@ -1122,7 +1341,7 @@ export function CombatChecks({
                                 : resolution === 'save'
                                   ? `Save ${entry.action!.saveAbility?.toUpperCase() ?? ''} vs DC ${entry.action!.dc ?? '?'}`
                                   : entry.roll && resolution === 'attack'
-                                    ? `Atak ${entry.roll.result} vs KP ${c ? armorClass(c) : '?'}${entry.action!.critical ? ' · krytyk' : ''}`
+                                    ? `Atak ${entry.roll.result} vs KP ${c ? armorClass(c) + guardAC(session.snapshot!, c, entry.action!) : '?'}${entry.action!.critical ? ' · krytyk' : ''}`
                                     : 'Efekt zaklęcia'}
                           {entry.action!.damageTotal !== undefined
                             ? ` · wynik ${entry.action!.damageTotal}`

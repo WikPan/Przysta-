@@ -1,20 +1,31 @@
+import { interruptRegrowth } from '../shared/regeneration.js';
 import type { Campaign } from '../shared/model.js';
 
 import { modifier, type Character } from '../shared/characters.js';
 
-import { beastForms } from '../shared/beast-forms.js';
+import { domainPower } from '../shared/domain-powers.js';
+import { wildForms } from '../shared/beast-forms.js';
 
-import { classLevel, hasSubclass } from '../shared/rule-packs.js';
+import { classLevel } from '../shared/rule-packs.js';
 
 import { consumeAction, combatLog, isIncapacitated } from './combat-rules.js';
 
 import { RuleError } from './errors.js';
 
-export function revertShape(c: Character) {
+export function revertShape(c: Character, state?: Campaign) {
   const shape = c.wildShape;
   if (!shape) return;
+  if (shape.formId === 'element-water') {
+    delete c.turnUses.frozen;
+    if (state)
+      state.combat.effects = state.combat.effects.filter(
+        (e) => e.sourceId !== c.id || !e.tags.includes('whelm'),
+      );
+  }
   Object.assign(c, structuredClone(shape.original));
   c.wildShape = null;
+  delete c.turnUses.vortex;
+  delete c.turnUses.trample;
   c.revision++;
 }
 
@@ -22,15 +33,22 @@ export function wildShape(state: Campaign, c: Character, formId: string) {
   if (!c.hp.current || c.lifeState === 'dead' || isIncapacitated(state, c.id))
     throw new RuleError('Postać nie może teraz zmienić formy.');
   if (formId === 'revert') {
+    if (c.wildShape?.itemSource?.startsWith('poly:'))
+      throw new RuleError('Ta przemiana musi wygasnąć lub zostać przerwana.');
     if (!c.wildShape) throw new RuleError('Brak aktywnej formy.');
     consumeAction(state, c, 'bonus');
-    revertShape(c);
+    revertShape(c, state);
     return;
   }
 
-  const level = classLevel(c, 'druid'),
-    moon = hasSubclass(c, 'moon'),
-    form = beastForms.find((f) => f.id === formId),
+  if (c.wildShape?.itemSource) throw new RuleError('Najpierw zakończ poprzednią przemianę.');
+  const moon = domainPower(c, 'moonForms'),
+    fast = domainPower(c, 'moonShift'),
+    element = formId.startsWith('element-'),
+    level =
+      (element ? domainPower(c, 'elements')?.rank : (moon?.rank ?? fast?.rank)) ??
+      classLevel(c, 'druid'),
+    form = wildForms.find((f) => f.id === formId),
     resource = c.resources.find((r) => r.id === 'wild-shape');
 
   const max = moon
@@ -43,24 +61,36 @@ export function wildShape(state: Campaign, c: Character, formId: string) {
         ? 0.5
         : 0.25;
 
-  if (level < 2 || !form || form.cr > max || (form.swim && level < 4) || (form.fly && level < 8))
+  if (
+    level < 2 ||
+    !form ||
+    (element ? !domainPower(c, 'elements') : form.cr > max) ||
+    (form.swim && level < 4) ||
+    (form.fly && level < 8)
+  )
     throw new RuleError('Forma przekracza limity CR / ruchu Wild Shape.');
 
-  if (!resource?.remaining) throw new RuleError('Brak użyć Wild Shape.');
+  if (!resource || resource.remaining < (element ? 2 : 1))
+    throw new RuleError('Brak użyć Wild Shape.');
 
-  consumeAction(state, c, moon ? 'bonus' : 'action');
-  resource.remaining--;
+  consumeAction(
+    state,
+    c,
+    fast && state.combat.actors.some((a) => a.id === c.id && a.bonus) ? 'bonus' : 'action',
+  );
+  if (level < 20 || classLevel(c, 'druid') < 20) resource.remaining -= element ? 2 : 1;
 
   enterForm(state, c, form, Math.max(1, Math.floor(level / 2)) * 60);
 }
 export function enterForm(
   state: Campaign,
   c: Character,
-  form: (typeof beastForms)[number],
+  form: (typeof wildForms)[number],
   minutes: number,
   itemSource?: string,
 ) {
   const original = c.wildShape?.original ?? {
+    creatureType: c.creatureType,
     abilities: structuredClone(c.abilities),
     armor: structuredClone(c.armor),
     weapons: structuredClone(c.weapons),
@@ -70,6 +100,10 @@ export function enterForm(
     flight: structuredClone(c.flight),
   };
 
+  interruptRegrowth(c);
+  c.regenerationTimers = undefined;
+  delete c.turnUses.vortex;
+  delete c.turnUses.trample;
   c.wildShape = {
     formId: form.id,
     name: form.name,
@@ -80,6 +114,7 @@ export function enterForm(
     original,
   };
 
+  c.creatureType = 'type' in form ? 'elemental' : 'beast';
   Object.assign(c.abilities, { str: form.str, dex: form.dex, con: form.con });
   c.armor = {
     base: form.ac,
@@ -101,6 +136,7 @@ export function enterForm(
     {
       id: 'beast-attack',
       name: 'Atak formy',
+      magical: !itemSource && !!domainPower(c, 'primal'),
       ability: form.ability,
       proficient: false,
       equipped: true,
@@ -109,9 +145,15 @@ export function enterForm(
         count: form.dice,
         sides: form.sides,
         bonus: form.damage - modifier(c.abilities[form.ability]),
-        type: form.id === 'cat' ? 'Cięte' : 'Kłute',
+        type:
+          'type' in form ? form.type : ['cat', 'giant-boar'].includes(form.id) ? 'Cięte' : 'Kłute',
       },
-      range: '5 stóp',
+      range:
+        'range' in form
+          ? form.range + ' stóp'
+          : ['mammoth', 'elephant'].includes(form.id)
+            ? '10 stóp'
+            : '5 stóp',
     },
   ];
 
@@ -138,7 +180,7 @@ export function advanceShapeTime(state: Campaign, minutes: number) {
         0,
         Math.round((c.wildShape.remainingMinutes - minutes) * 10) / 10,
       );
-      if (!c.wildShape.remainingMinutes) revertShape(c);
+      if (!c.wildShape.remainingMinutes) revertShape(c, state);
       else c.revision++;
     }
 }

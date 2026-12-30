@@ -1,3 +1,13 @@
+import { mirrorIntercept } from './origin-rules.js';
+import { oaths } from '../shared/oaths.js';
+import { attackResult } from './oath-rules.js';
+import { music } from './origin-rules.js';
+import { addCondition as returnAdvantage } from './combat-rules.js';
+import { avoidHit } from './domain-powers.js';
+import { guide } from './domain-powers.js';
+import { windowFor } from './ward.js';
+import { guardAC } from '../shared/ward-rules.js';
+import { absorbOptions } from '../shared/charge-reactions.js';
 import { itemSpell } from '../shared/magic-items.js';
 import { beastForms } from '../shared/beast-forms.js';
 import { finishOpportunityMovement } from './opportunity.js';
@@ -45,6 +55,55 @@ function enqueue(
     input,
   });
 }
+export function submitCombat(
+  state: Campaign,
+  person: Identity,
+  input: z.infer<typeof combatCommandSchema>,
+  d20: () => number,
+  die: (sides: number) => number,
+) {
+  const power =
+    input.kind === 'domain' && input.power
+      ? oaths.find((v) => v.id === input.power!.key)
+      : undefined;
+  if (
+    power &&
+    person.role !== 'dm' &&
+    state.settings.actionApproval !== false &&
+    [
+      'superiorityDice',
+      'opportunist',
+      'retaliate',
+      'openTechnique',
+      'palm',
+      'disciplines',
+      'intimidate',
+      'spellThief',
+      'shadowArts',
+      'horde',
+      'giantKiller',
+      'soulStrike',
+      'tide',
+      'volley',
+      'whirlwind',
+      'companion',
+    ].includes(power.id)
+  ) {
+    combatCommand(
+      structuredClone(state),
+      person,
+      input,
+      () => 10,
+      () => 1,
+    );
+    enqueue(state, person, input.actorId, power.name, input.requestId, {
+      event: 'oath',
+      payload: input,
+    });
+    return;
+  }
+  combatCommand(state, person, input, d20, die);
+}
 export function submitManaged(
   state: Campaign,
   person: Identity,
@@ -54,7 +113,15 @@ export function submitManaged(
   if (
     person.role !== 'dm' &&
     state.settings.actionApproval !== false &&
-    ['resource', 'wildShape', 'calling', 'transformation'].includes(input.kind)
+    [
+      'directPower',
+      'absorb',
+      'detonate',
+      'resource',
+      'wildShape',
+      'calling',
+      'transformation',
+    ].includes(input.kind)
   ) {
     const c = ownCharacter(state, person, input.characterId);
     manageCharacter(structuredClone(state), person, input, () => 1);
@@ -62,13 +129,19 @@ export function submitManaged(
       state,
       person,
       c.id,
-      input.kind === 'calling' || input.kind === 'transformation'
-        ? (input.kind === 'calling' ? 'Przywołanie' : 'Przemiana') +
-            ' · ' +
-            c.inventory.find((i) => i.id === input.targetId)?.name
-        : input.kind === 'wildShape'
-          ? `Wild Shape · ${input.classId === 'revert' ? 'powrót' : (beastForms.find((f) => f.id === input.classId)?.name ?? input.classId)}`
-          : (c.resources.find((r) => r.id === input.resourceId)?.name ?? input.resourceId),
+      input.kind === 'directPower'
+        ? 'Sterowanie mocą'
+        : input.kind === 'absorb'
+          ? 'Pochłoń czar'
+          : input.kind === 'detonate'
+            ? 'Rozbij przedmiot · eksplozja'
+            : input.kind === 'calling' || input.kind === 'transformation'
+              ? (input.kind === 'calling' ? 'Przywołanie' : 'Przemiana') +
+                ' · ' +
+                c.inventory.find((i) => i.id === input.targetId)?.name
+              : input.kind === 'wildShape'
+                ? `Wild Shape · ${input.classId === 'revert' ? 'powrót' : (beastForms.find((f) => f.id === input.classId)?.name ?? input.classId)}`
+                : (c.resources.find((r) => r.id === input.resourceId)?.name ?? input.resourceId),
       input.requestId,
       { event: 'character:manage', payload: input },
     );
@@ -155,7 +228,12 @@ function markAutomatic(state: Campaign, id: string, cover = 0) {
   for (const e of state.chat)
     if (e.action && (e.id === id || e.action.castId === id)) {
       e.action.automatic = true;
-      if (e.action.sourceType === 'spell' && e.action.targets?.length === 0)
+      if (
+        e.action.sourceType === 'spell' &&
+        e.action.effect === 'utility' &&
+        !e.action.condition &&
+        e.action.targets?.length === 0
+      )
         e.action.targets = [{ id: e.action.characterId, applied: false, checkId: null }];
       e.action.coverBonus = e.action.ignoreHalfCover && cover === 2 ? 0 : cover;
     }
@@ -176,6 +254,7 @@ function mayReact(state: Campaign, entry: ChatEntry) {
       c.id === a.characterId
     )
       return false;
+    if (absorbOptions(c, entry).length) return true;
     const available = (level: number) =>
       c.slots.some((s, i) => i + 1 >= level && s.remaining > 0) ||
       (c.pactSlots.remaining > 0 && c.pactSlots.level >= level);
@@ -229,6 +308,7 @@ export function actionDecision(
         e.action &&
         (e.id === input.id || (e.action.castId === entry.action.castId && entry.action.castId))
       ) {
+        delete e.action.wardWindow;
         e.action.waitingReactions = false;
         e.action.reactionOpen = false;
       }
@@ -255,6 +335,15 @@ export function actionDecision(
     return;
   }
   const owner = state.identities.find((p) => p.id === proposal.personId)!;
+  if (proposal.input.event === 'oath') {
+    const command = combatCommandSchema.parse(proposal.input.payload);
+    if (command.kind !== 'domain' || command.actorId !== proposal.actorId)
+      throw new RuleError('Nieprawidłowa moc.');
+    combatCommand(state, owner, { ...command, revision: state.combat.revision }, d20, die);
+    state.proposals = state.proposals.filter((p) => p.id !== input.id);
+    combatLog(state, 'MG zaakceptował ' + proposal.label, [proposal.actorId]);
+    return;
+  }
   if (proposal.input.event === 'character:manage') {
     const resource = manageSchema.parse(proposal.input.payload);
     resource.revision = ownCharacter(state, owner, resource.characterId).revision;
@@ -298,6 +387,7 @@ export function resumeAutomatic(state: Campaign, d20: () => number, die: (s: num
       entry.roll?.review?.status === 'pending'
     )
       continue;
+    if (!action.waitingReactions && windowFor(state, entry, 'intercept')) continue;
     if (action.reactionOpen && action.waitingReactions === undefined && mayReact(state, entry)) {
       action.waitingReactions = true;
       continue;
@@ -313,17 +403,65 @@ export function resumeAutomatic(state: Campaign, d20: () => number, die: (s: num
     )
       continue;
     for (const target of action.targets.filter((t) => !t.applied)) {
-      const c = state.characters.find((c) => c.id === target.id);
+      let c = state.characters.find((c) => c.id === target.id);
       if (!c) continue;
       if (action.resolution === 'attack') {
         const natural = entry.roll?.review?.natural ?? entry.roll?.dice[0] ?? 0;
-        const hit =
-          natural !== 1 &&
-          (natural === 20 ||
-            (entry.roll?.result ?? 0) >=
-              armorClass(c) + (action.ignoreCover ? 0 : (action.coverBonus ?? 0)));
-        if (!hit) {
+        if (mirrorIntercept(state, c, action.characterId, entry.roll?.result ?? 0, natural, d20)) {
           target.applied = true;
+          action.outcome = 'miss';
+          continue;
+        }
+        guide(
+          state,
+          entry,
+          armorClass(c) +
+            guardAC(state, c, action) +
+            (action.ignoreCover ? 0 : (action.coverBonus ?? 0)),
+          natural,
+        );
+        const defense =
+          armorClass(c) +
+          guardAC(state, c, action) +
+          (action.ignoreCover ? 0 : (action.coverBonus ?? 0));
+        const inspiration =
+          natural > 1 && natural < 20 && (entry.roll?.result ?? 0) >= defense
+            ? music(state, c, 'ac', die)
+            : 0;
+        const hit =
+          natural !== 1 && (natural === 20 || (entry.roll?.result ?? 0) >= defense + inspiration);
+        const landed = hit && !avoidHit(state, c);
+        attackResult(state, action, c, landed);
+        const martialActor = state.characters.find((v) => v.id === action.characterId);
+        if (
+          martialActor &&
+          action.sourceType === 'weapon' &&
+          action.melee &&
+          landed &&
+          (!action.maneuver || action.maneuver === 'none')
+        ) {
+          martialActor.turnUses.sweepTarget = c.id;
+          martialActor.turnUses.sweepRoll = String(
+            natural === 20 ? 999 : (entry.roll?.result ?? 0),
+          );
+          martialActor.turnUses.sweepType = action.parts[0]?.type ?? 'slashing';
+        }
+        if (!landed) {
+          target.applied = true;
+          if (action.entropic)
+            returnAdvantage(
+              state,
+              action.characterId,
+              'domain',
+              'Entropic Ward',
+              c.id,
+              null,
+              1,
+              null,
+              10,
+              'end',
+              ['entropic-return', 'strike-end'],
+            );
           action.outcome = 'miss';
           combatLog(state, `${action.label} → ${c.name}: pudło.`, [action.characterId, c.id]);
           continue;
@@ -333,6 +471,11 @@ export function resumeAutomatic(state: Campaign, d20: () => number, die: (s: num
       if (target.checkId) {
         const check = state.combat.checks.find((ch) => ch.id === target.checkId);
         if (check?.success === null) resolveCheck(state, dm, check.id, 'normal', 'roll', d20);
+        if (action.reflected && check?.id !== target.checkId) {
+          c = state.characters.find((x) => x.id === target.id);
+          if (!c) continue;
+          resolveCheck(state, dm, target.checkId!, 'normal', 'roll', d20);
+        }
         if (
           state.chat.some(
             (e) => e.roll?.review?.checkId === target.checkId && e.roll.review.status === 'pending',
@@ -340,6 +483,7 @@ export function resumeAutomatic(state: Campaign, d20: () => number, die: (s: num
         )
           continue;
       }
+      if (target.checkId && windowFor(state, entry, 'rescue', c)) break;
       if (!action.resolved)
         performDamage(
           state,
@@ -347,6 +491,7 @@ export function resumeAutomatic(state: Campaign, d20: () => number, die: (s: num
           { requestId: randomUUID(), characterId: action.characterId, entryId: entry.id },
           die,
         );
+      if (windowFor(state, entry, 'snare', c)) break;
       try {
         combatCommand(
           state,

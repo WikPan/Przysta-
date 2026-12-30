@@ -10,6 +10,18 @@ export const events = {
   none: 'Ręcznie',
 };
 export type PowerDraft = {
+  action?: NonNullable<InventoryItem['forge']>['action'];
+  target?: NonNullable<InventoryItem['forge']>['target'];
+  rounds?: number;
+  areaFeet?: number;
+  rangeFeet?: number;
+  requiresFocus?: string;
+  tool?: string;
+  scroll?: boolean;
+  maxLevel?: number;
+  empty?: NonNullable<InventoryItem['charges']>['empty'];
+  risk?: number;
+  surge?: string;
   key: string;
   castLevel?: number;
   shared: boolean;
@@ -62,6 +74,18 @@ export function readPowers(item?: InventoryItem): PowerDraft[] {
       mode: f?.ability ?? (i.spellDC != null ? 'fixed' : 'caster'),
       dc: i.spellDC ?? 15,
       attack: f?.attack ?? 7,
+      action: f?.action,
+      target: f?.target,
+      rounds: f?.rounds,
+      areaFeet: f?.areaFeet,
+      rangeFeet: f?.rangeFeet,
+      requiresFocus: f?.requiresFocus,
+      tool: f?.tool,
+      scroll: f?.scroll,
+      maxLevel: f?.maxLevel,
+      empty: c?.empty,
+      surge: c?.surge,
+      risk: c?.risk,
       castLevel: f?.castLevel,
       slot: f?.slot ?? false,
       recovery: c?.recovery ?? '',
@@ -87,11 +111,23 @@ export function writePowers(powers: PowerDraft[]): Partial<InventoryItem> {
     remaining: p.max,
     recharge: p.event === 'kill' ? ('none' as const) : p.event,
     recovery: p.recovery,
+    empty: p.empty,
+    surge: p.surge,
+    risk: p.risk,
     destroyOnEmpty: p.destroy,
   });
   function config(p: PowerDraft) {
     const spell = powerList.find((s) => s.id === p.key);
     return {
+      action: p.action,
+      target: p.target,
+      rounds: p.rounds,
+      areaFeet: p.areaFeet,
+      rangeFeet: p.rangeFeet,
+      requiresFocus: p.requiresFocus,
+      tool: p.tool,
+      scroll: p.scroll,
+      maxLevel: p.maxLevel,
       castLevel:
         spell?.level && p.castLevel && p.castLevel > spell.level && !p.upcast
           ? p.castLevel
@@ -132,7 +168,7 @@ export function routePower(ps: PowerDraft[], from: number, to: number | 'remove'
     const group = groups[index],
       leader = members.findIndex((m) => groups[m] === group);
     const settings = ps[group === -1 ? old : group];
-    const { max, restore, event, recovery, destroy } = settings;
+    const { max, restore, event, recovery, destroy, empty, surge, risk } = settings;
     return {
       ...ps[index],
       max,
@@ -140,6 +176,9 @@ export function routePower(ps: PowerDraft[], from: number, to: number | 'remove'
       event,
       recovery,
       destroy,
+      empty,
+      surge,
+      risk,
       shared: n !== leader,
       parent: n === leader ? undefined : leader,
     };

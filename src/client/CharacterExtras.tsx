@@ -1,3 +1,6 @@
+import { waterStock, waterLabel } from '../shared/water';
+import { DoseUse } from './DoseControls';
+import { regenerationText, regenerationSources } from '../shared/regeneration';
 import { MindRingControls } from './MindRingControls';
 import { darkvisionFeet, effectiveLanguages } from '../shared/character-extras';
 import { bonusTitle, bonusSummary } from './ForgeBonus';
@@ -635,6 +638,18 @@ export function CharacterTraits({
           {draft ? 'Zamknij edycję' : 'Edytuj cechy'}
         </button>
       </div>
+      {regenerationSources(c).map(({ key, rule, name }) => {
+        const remaining =
+          rule.minutes * 10 - (c.regenerationTimers?.find((t) => t.key === key)?.rounds ?? 0);
+        return (
+          <p key={key}>
+            {name} · {regenerationText(rule)} ·{' '}
+            {c.hp.current > 0
+              ? 'następne za ' + (remaining / 10).toLocaleString('pl-PL') + ' min'
+              : 'wymaga co najmniej 1 HP'}
+          </p>
+        );
+      })}
       <details className="tag-summary">
         <summary>Tagi postaci · {characterTags(c).length}</summary>
         {characterTags(c).map((t) => (
@@ -737,6 +752,7 @@ export function CharacterTraits({
                 features: draft.features,
                 componentMode: draft.componentMode,
                 ritualCasting: draft.ritualCasting,
+                alignment: draft.alignment,
                 creatureType: draft.creatureType,
               })
             )
@@ -800,6 +816,23 @@ export function CharacterTraits({
               </select>
             </label>
             <label className="sheet-field">
+              <span>Charakter</span>
+              <select
+                value={draft.alignment ?? ''}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    alignment: (e.target.value as Character['alignment']) || undefined,
+                  })
+                }
+              >
+                <option value="">Nieokreślony</option>
+                <option value="good">Dobry</option>
+                <option value="neutral">Neutralny</option>
+                <option value="evil">Zły</option>
+              </select>
+            </label>
+            <label className="sheet-field">
               <span>Rodzaj istoty</span>
               <select
                 aria-label="Rodzaj istoty"
@@ -809,6 +842,10 @@ export function CharacterTraits({
                 }
               >
                 {[
+                  'giant',
+                  'plant',
+                  'aberration',
+                  'object',
                   'humanoid',
                   'undead',
                   'construct',
@@ -821,7 +858,7 @@ export function CharacterTraits({
                   'other',
                 ].map((key) => (
                   <option key={key} value={key}>
-                    {key}
+                    {key === 'object' ? 'Przedmiot / obiekt' : key}
                   </option>
                 ))}
               </select>
@@ -879,7 +916,7 @@ export function InventoryPanel({
   onCast?: (spellId: string, itemId: string) => void;
   relicSession?: import('./useSession').Session;
   relicNotify?: (s: string) => void;
-  onUse?: (itemId: string) => void;
+  onUse?: (itemId: string, targetId?: string, choice?: string) => void;
 }) {
   const [draft, setDraft] = useState<InventoryItem | null>(null),
     [error, setError] = useState(''),
@@ -967,10 +1004,15 @@ export function InventoryPanel({
           Majątek <b>{c.money.gp.toFixed(2)} gp</b>
         </span>
         <span>
+          {waterStock(c).capacity > 0 && (
+            <b>
+              Woda · {waterLabel(waterStock(c).remaining)} / {waterLabel(waterStock(c).capacity)}{' '}
+              ·{' '}
+            </b>
+          )}
           Ładunek{' '}
           <b>
-            {c.inventory.reduce((sum, i) => sum + i.weight * i.quantity, 0).toFixed(1)} /{' '}
-            {carryingLoad(c).capacity} lb
+            {carryingLoad(c).weight.toFixed(1)} / {carryingLoad(c).capacity} lb
           </b>
         </span>
         <span>
@@ -1238,6 +1280,7 @@ export function InventoryPanel({
               <label>
                 Efekt mikstury
                 <select
+                  disabled={!!draft.consumable?.mix}
                   value={draft.consumable?.kind ?? ''}
                   onChange={(e) =>
                     setDraft({
@@ -1252,12 +1295,13 @@ export function InventoryPanel({
                     })
                   }
                 >
+                  {draft.consumable?.mix && <option value="mix">Receptura z Kuźni</option>}
                   <option value="">Opisowy</option>
                   <option value="healing">Leczenie</option>
                   <option value="temp">Tymczasowe HP</option>
                 </select>
               </label>
-              {draft.consumable && (
+              {draft.consumable && !draft.consumable.mix && (
                 <>
                   <label>
                     Rzut mikstury
@@ -1618,22 +1662,33 @@ export function InventoryPanel({
               />
             )}
             <div className="quantity-controls">
-              {item.consumable && onUse && (
-                <button
-                  className="button secondary"
-                  disabled={busy || !item.quantity}
-                  onClick={() => onUse(item.id)}
-                >
-                  {item.consumable.kind === 'healing'
-                    ? 'Wypij / ulecz'
-                    : item.consumable.kind === 'temp'
-                      ? 'Użyj · tymcz. HP'
-                      : 'Wypij'}{' '}
-                  ·{' '}
-                  {item.consumable.rounds
-                    ? item.consumable.rounds + ' rund'
-                    : item.consumable.expression}
-                </button>
+              {item.consumable?.mix && onUse ? (
+                <DoseUse
+                  c={c}
+                  session={relicSession}
+                  item={item}
+                  busy={busy}
+                  use={(t, p) => onUse(item.id, t, p)}
+                />
+              ) : (
+                item.consumable &&
+                onUse && (
+                  <button
+                    className="button secondary"
+                    disabled={busy || !item.quantity}
+                    onClick={() => onUse(item.id)}
+                  >
+                    {item.consumable.kind === 'healing'
+                      ? 'Wypij / ulecz'
+                      : item.consumable.kind === 'temp'
+                        ? 'Użyj · tymcz. HP'
+                        : 'Wypij'}{' '}
+                    ·{' '}
+                    {item.consumable.rounds
+                      ? item.consumable.rounds + ' rund'
+                      : item.consumable.expression}
+                  </button>
+                )
               )}
               {itemPowers(item).map(
                 (item) =>
@@ -1641,7 +1696,13 @@ export function InventoryPanel({
                     <div key={item.grantedSpell} className="item-charges">
                       <small>{itemSpell(item, item.grantedSpell)?.name}</small>
                       <strong>
-                        {item.charges.remaining}/{item.charges.max} ładunków
+                        {item.chargeCasting?.baseCost === 0
+                          ? 'Bez limitu'
+                          : item.charges.remaining +
+                            '/' +
+                            item.charges.max +
+                            ' ładunków · koszt ' +
+                            (item.chargeCasting?.baseCost ?? 1)}
                       </strong>
                       <small>
                         {item.charges.recharge === 'dawn'
@@ -1659,7 +1720,8 @@ export function InventoryPanel({
                             !item.equipped ||
                             item.location !== 'equipment' ||
                             !item.quantity ||
-                            (!item.charges.remaining &&
+                            (!item.charges.risk &&
+                              item.charges.remaining < (item.chargeCasting?.baseCost ?? 1) &&
                               !(
                                 item.forge?.slot &&
                                 c.slots[

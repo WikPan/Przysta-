@@ -1,0 +1,110 @@
+.domains {
+  margin: 12px 0;
+  padding: 9px;
+  border: 1px solid #474151;
+  border-radius: 8px;
+  background: #191e28;
+  font-size: 12px;
+}
+.domains summary {
+  cursor: pointer;
+  color: #f5ca88;
+  line-height: 24px;
+}
+.domains summary svg {
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.domains > div,
+.domains .copy-point {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+details.domains[open]:is(.combat-hud *, .character-systems *) > div button.power-tile,
+details.domains[open]:is(.combat-hud *, .character-systems *) section button[type='button'] {
+  display: grid;
+  place-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  line-height: 1.35;
+  white-space: normal;
+  height: auto;
+  color: #dce7ff;
+  background: #232f41;
+  font-size: 12px;
+  border: 1px solid #3c4761;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.domains .power-tile svg {
+  color: #efbd76;
+}
+.domains .power-tile small {
+  color: #98b3db;
+  font-size: 11px;
+}
+details.domains[open]:is(.combat-hud *, .character-systems *)
+  > div
+  button.power-tile[data-on='true'],
+details.domains[open]:is(.combat-hud *, .character-systems *)
+  section
+  button[type='button'][aria-pressed='true'] {
+  background: #163734;
+  border-color: #50ac9c;
+}
+details.domains[open]:is(.combat-hud *, .character-systems *)
+  > div
+  button.power-tile[aria-pressed='true'] {
+  border-color: #efbd76;
+}
+.domains .power-tile[data-empty='true'] {
+  opacity: 0.6;
+}
+.domains section {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.domains section p,
+.domains section small {
+  line-height: 1.5;
+  color: #bacce4;
+  margin: 0;
+}
+.domains .power-targets {
+  max-height: 210px;
+  overflow: auto;
+  display: grid;
+  gap: 4px;
+}
+.domains .power-targets label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.domains .power-targets input {
+  width: 64px;
+}
+.domains section :is(input, select):not([type='checkbox']) {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+}
+.domains .copy-point input {
+  width: 100%;
+}
+
+.domains[open] section > button[type='button']:last-child {
+  background: #324659;
+  border-color: #629299;
+  color: #e3fcff;
+  min-height: 33px;
+}
+.combat-hud details.domains[open] .power-tile small {
+  font-size: 11px;
+}
+.domains[open] button:hover {
+  outline: 1px solid #73c2bd;
+}

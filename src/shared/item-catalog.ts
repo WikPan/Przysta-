@@ -1,3 +1,9 @@
+import { addCallings } from './calling-items.js';
+import { addWards } from './ward-items.js';
+import { addTravel } from './travel-items.js';
+import { weaponRelics } from './weapon-relics.js';
+import { mixtures } from './doses.js';
+import { chargedItems } from './charged-items.js';
 import { assembleItem, unpackItem } from './item-blueprint.js';
 import { damageNames, damageTypes } from './progression-schema.js';
 import { featureSchema, inventoryItemSchema, type InventoryItem } from './character-extras.js';
@@ -33,6 +39,10 @@ const item = (
   }),
 });
 export const itemCatalog: CatalogItem[] = [
+  item('waterskin', 'Bukłak', 'gear', 1, 0.2, { reservoir: { capacity: 4, full: true } }),
+  item('water-bucket', 'Wiadro', 'gear', 2, 0.05, { reservoir: { capacity: 24, full: false } }),
+  item('water-jug', 'Dzban', 'gear', 4, 0.02, { reservoir: { capacity: 8, full: false } }),
+  item('water-barrel', 'Beczka', 'gear', 70, 2, { reservoir: { capacity: 320, full: false } }),
   ...magicItemCatalog.map((item) => ({ item })),
   ...(
     [
@@ -144,17 +154,35 @@ export const itemCatalog: CatalogItem[] = [
   ).map(([id, name, base, addDex, dexCap, category, weight, price]) => ({
     ...item(id, name, 'armor', weight, price, {
       tags: [
-        'chain-shirt',
-        'scale-mail',
-        'breastplate',
-        'half-plate',
-        'ring-mail',
-        'chain-mail',
-        'splint',
-        'plate',
-      ].includes(id)
-        ? ['metal-armor']
-        : [],
+        ...([
+          'padded',
+          'scale-mail',
+          'half-plate',
+          'ring-mail',
+          'chain-mail',
+          'splint',
+          'plate',
+        ].includes(id)
+          ? ['stealth-disadvantage']
+          : []),
+        ...(id === 'chain-mail'
+          ? ['strength-13']
+          : ['splint', 'plate'].includes(id)
+            ? ['strength-15']
+            : []),
+        ...([
+          'chain-shirt',
+          'scale-mail',
+          'breastplate',
+          'half-plate',
+          'ring-mail',
+          'chain-mail',
+          'splint',
+          'plate',
+        ].includes(id)
+          ? ['metal-armor']
+          : []),
+      ],
     }),
     armor: { base, addDex, dexCap, category },
   })),
@@ -218,7 +246,7 @@ export const itemCatalog: CatalogItem[] = [
       ['rope', 'Lina konopna 50 stóp', 10, 1],
       ['torch', 'Pochodnia', 1, 0.01],
       ['rations', 'Racje na dzień', 2, 0.5],
-      ['waterskin', 'Bukłak pełny', 5, 0.2],
+
       ['component-pouch', 'Component pouch', 2, 25],
       ['spellbook', 'Księga zaklęć', 3, 50],
       ['healers-kit', 'Zestaw uzdrowiciela', 3, 5],
@@ -725,6 +753,35 @@ itemCatalog.push(
     ['ioun-stone'],
   ),
   enchanted(
+    'ioun-regeneration',
+    'Ioun Stone of Regeneration',
+    'other',
+    'legendary',
+    [],
+    'Gdy kamień orbituje, co godzinę odzyskujesz 15 HP, jeśli masz co najmniej 1 HP.',
+    ['ioun-stone'],
+    [
+      passive('ioun-heal', 'Regeneracja HP', {
+        regeneration: { minutes: 60, amount: 15, sides: 0 },
+      }),
+    ],
+  ),
+  enchanted(
+    'ring-regeneration',
+    'Ring of Regeneration',
+    'ring-left',
+    'very rare',
+    [],
+    'Co 10 minut odzyskujesz 1d6 HP, jeśli masz co najmniej 1 HP. Utracona część ciała odrasta po 1d6 + 1 dniach ciągłego noszenia przy co najmniej 1 HP.',
+    [],
+    [
+      passive('ring-heal', 'Regeneracja HP', {
+        regeneration: { minutes: 10, amount: 1, sides: 6 },
+      }),
+      passive('ring-regrowth', 'Odrastanie', { regrowth: { unit: 'days', sides: 6, bonus: 1 } }),
+    ],
+  ),
+  enchanted(
     'ioun-mastery',
     'Ioun Stone of Mastery',
     'other',
@@ -797,6 +854,139 @@ itemCatalog.push(
     [passive('mind-shielding', 'Osłona umysłu', { mindShielding: true })],
   ),
 );
+const sharpBase = mundaneTemplates.find((e) => e.item.id === 'longsword')!;
+const sharpId = 'sword-sharpness',
+  sharpName = 'Sword of Sharpness';
+itemCatalog.push({
+  item: inventoryItemSchema.parse({
+    ...sharpBase.item,
+    id: sharpId,
+    name: sharpName,
+    magicItemId: sharpId,
+    requiresAttunement: true,
+    tier: 'very rare',
+    slot: 'main-hand',
+    tags: ['srd-2014', 'magic', 'weapon'],
+    description:
+      'Naturalne 20 dodaje 4d6 ciętych. Drugie 20 odcina część ciała wskazaną przez MG. Przeciw przedmiotom kości broni dają maksimum. Światło na komendę.',
+    features: [
+      passive('sharp-light', 'Światło', { light: { bright: 10, dim: 10, cost: 'free' } }),
+      passive('sharp-max', 'Maksimum przeciw przedmiotom', { maximizeObjects: true }),
+    ],
+    hitRules: [
+      {
+        id: '95b456fb-3426-4ffb-a6cc-cee02b2d038e',
+        enabled: true,
+        trigger: 'weapon',
+        frequency: 'always',
+        criticalOnly: false,
+        natural20: true,
+        creaturesOnly: true,
+        severAt: 20,
+        attackTags: [],
+        ownerTags: [],
+        targetTags: [],
+        effect: 'damage',
+        type: 'slashing',
+        count: 4,
+        sides: '6',
+        bonus: 0,
+      },
+    ],
+  }),
+  weapon: weaponSchema.parse({ ...sharpBase.weapon, id: sharpId, name: sharpName, magical: true }),
+});
+const flameId = 'flame-tongue',
+  flameName = 'Flame Tongue';
+itemCatalog.push({
+  item: inventoryItemSchema.parse({
+    ...sharpBase.item,
+    id: flameId,
+    name: flameName,
+    magicItemId: flameId,
+    requiresAttunement: true,
+    tier: 'rare',
+    slot: 'main-hand',
+    tags: ['srd-2014', 'magic', 'weapon'],
+    description:
+      'Akcja dodatkowa zapala lub gasi ostrze. Płonące ostrze zadaje dodatkowe 2d6 ognia.',
+    features: [
+      passive('flame-light', 'Światło', { light: { bright: 40, dim: 40, cost: 'bonus' } }),
+    ],
+    hitRules: [
+      {
+        id: '95b456fb-3426-4ffb-a6cc-cee02b2d038f',
+        enabled: true,
+        trigger: 'weapon',
+        frequency: 'always',
+        criticalOnly: false,
+        whileLit: true,
+        attackTags: [],
+        ownerTags: [],
+        targetTags: [],
+        effect: 'damage',
+        type: 'fire',
+        count: 2,
+        sides: '6',
+        bonus: 0,
+      },
+    ],
+  }),
+  weapon: weaponSchema.parse({ ...sharpBase.weapon, id: flameId, name: flameName, magical: true }),
+});
+for (const dragon of [true, false]) {
+  const id = dragon ? 'dragon-slayer' : 'vicious-longsword',
+    name = dragon ? 'Dragon Slayer' : 'Vicious Longsword',
+    bonus = dragon ? 1 : 0;
+  itemCatalog.push({
+    item: inventoryItemSchema.parse({
+      ...sharpBase.item,
+      id,
+      name,
+      magicItemId: id,
+      tier: 'rare',
+      slot: 'main-hand',
+      tags: ['srd-2014', 'magic', 'weapon'],
+      description: dragon
+        ? 'Miecz +1. Przeciw smokom zadaje dodatkowe 3d6 ciętych.'
+        : 'Na naturalnym 20 zadaje dodatkowe 2d6 ciętych.',
+      hitRules: [
+        {
+          id: dragon
+            ? '95b456fb-3426-4ffb-a6cc-cee02b2d038a'
+            : '95b456fb-3426-4ffb-a6cc-cee02b2d038b',
+          enabled: true,
+          trigger: 'weapon',
+          frequency: 'always',
+          criticalOnly: false,
+          natural20: !dragon,
+          attackTags: [],
+          ownerTags: [],
+          targetTags: dragon ? ['dragon'] : [],
+          effect: 'damage',
+          type: 'slashing',
+          count: dragon ? 3 : 2,
+          sides: '6',
+          bonus: 0,
+        },
+      ],
+    }),
+    weapon: weaponSchema.parse({
+      ...sharpBase.weapon,
+      id,
+      name,
+      magical: true,
+      attackBonus: bonus,
+      damage: { ...sharpBase.weapon!.damage, bonus },
+    }),
+  });
+}
+for (const v of mixtures()) itemCatalog.push(item(v.id!, v.name!, 'potion', 0.5, 0, v));
+itemCatalog.push(...weaponRelics(mundaneTemplates));
+addTravel(itemCatalog);
+addWards(itemCatalog, mundaneTemplates);
+addCallings(itemCatalog);
+itemCatalog.push(...chargedItems(mundaneTemplates));
 for (const entry of itemCatalog) {
   const { item, weapon, armor } = entry;
   if (armor) item.armorProfile = armor;

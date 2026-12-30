@@ -1,3 +1,6 @@
+import { weatherNames } from './weather.js';
+import { strikeRule } from './strikes.js';
+import { doseEffect } from './doses.js';
 import { z } from 'zod';
 
 export const impactSchema = z.object({
@@ -21,6 +24,8 @@ export const impactSchema = z.object({
   repeat: z.boolean(),
 });
 export const conditionNames = {
+  itemEffect: 'Efekt przedmiotu',
+  jumpSpell: 'Skok ×3',
   blinded: 'Oślepienie',
   charmed: 'Zauroczenie',
   deafened: 'Ogłuszenie słuchu',
@@ -52,6 +57,7 @@ export const conditionNames = {
   crusherExposed: 'Odsłonięcie (Crusher)',
   slowed: 'Spowolnienie',
   healingBlocked: 'Blokada leczenia (Chill Touch)',
+  domain: 'Moc domeny',
   shocked: 'Brak reakcji (Shocking Grasp)',
 } as const;
 export const conditionIds = Object.keys(conditionNames) as [
@@ -67,13 +73,18 @@ export const disabledConditions: Condition[] = [
   'unconscious',
 ];
 export const targetingSchema = z.object({
+  support: z.enum(['auto', 'anchored', 'surface', 'none']).optional(),
   kind: z.enum(['creatures', 'self', 'area']).default('creatures'),
   rangeFeet: z.number().min(0).max(10000).default(60),
+  forward: z.boolean().optional(),
+  clusterFeet: z.number().int().min(0).max(1000).optional(),
   baseTargets: z.number().int().min(1).max(40).default(1),
   extraTargetsPerSlot: z.number().int().min(0).max(10).default(0),
   scaleCantripTargets: z.boolean().default(false),
   shape: z.enum(['circle', 'cone', 'line', 'cube']).default('circle'),
   sizeFeet: z.number().min(5).max(1000).default(20),
+  heightFeet: z.number().min(1).max(1000).optional(),
+  ring: z.boolean().optional(),
   widthFeet: z.number().min(5).max(1000).default(5),
   extraSizePerSlot: z.number().min(0).max(100).default(0),
   origin: z.enum(['point', 'caster']).default('point'),
@@ -94,6 +105,8 @@ export const areaSchema = pointSchema.extend({
     .max(Math.PI * 2),
   shape: z.enum(['circle', 'cone', 'line', 'cube']),
   sizeFeet: z.number().min(5).max(1000),
+  heightFeet: z.number().min(1).max(1000).optional(),
+  ring: z.boolean().optional(),
   widthFeet: z.number().min(5).max(1000),
 });
 export type Area = z.infer<typeof areaSchema>;
@@ -153,12 +166,22 @@ const checkSchema = z.object({
   spell: z.boolean().default(false),
   magical: z.boolean().optional(),
   disadvantage: z.boolean().optional(),
+  advantage: z.boolean().optional(),
   forcedSuccess: z.boolean().optional(),
   impact: impactSchema.optional(),
   impactSource: z.string().optional(),
   maneuverSourceId: z.string().optional(),
 });
 export const effectSchema = z.object({
+  wound: z.object({ rule: strikeRule, stacks: z.number().int().positive() }).optional(),
+  dose: doseEffect
+    .extend({
+      gear: z.string(),
+      left: z.number().int(),
+      ammo: z.boolean(),
+      anchor: z.object({ x: z.number(), y: z.number() }).optional(),
+    })
+    .optional(),
   id: z.string(),
   actorId: z.string(),
   condition: z.enum(conditionIds),
@@ -170,9 +193,104 @@ export const effectSchema = z.object({
   timing: z.enum(['start', 'end']),
   expiresRound: z.number().int().nullable(),
   tags: z.array(z.string()).default([]),
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
+  radius: z.number().optional(),
+  recipients: z.array(z.string()).optional(),
   expiresAt: z.number().nonnegative().optional(),
 });
+export const relationSchema = z.enum(['all', 'ally', 'enemy', 'self']);
+const junction = z.object({ op: z.enum(['AND', 'OR']), not: z.boolean() });
+const term = z
+  .object({ subject: z.enum(['target', 'caster']), not: z.boolean() })
+  .and(
+    z.discriminatedUnion('field', [
+      z.object({ field: z.literal('condition'), value: z.enum(conditionIds) }),
+      z.object({ field: z.literal('tag'), value: z.string().trim().min(1).max(60) }),
+      z.object({ field: z.literal('hpValue'), value: z.number().int().min(0).max(9999) }),
+      z.object({ field: z.literal('hp'), value: z.number().int().min(0).max(100) }),
+      z.object({ field: z.enum(['self', 'ally', 'concentration', 'airborne']) }),
+    ]),
+  );
+const group = junction.extend({ terms: z.array(term).min(1).max(6) });
+export const stepSchema = z.object({
+  logic: junction.extend({ groups: z.array(group).min(1).max(6) }).optional(),
+  scale: z
+    .object({
+      mode: z.enum(['slot', 'tier', 'level']),
+      every: z.number().int().min(1).max(20),
+      dice: z.number().int().min(0).max(5),
+      bonus: z.number().int().min(0).max(20),
+      rounds: z.number().int().min(0).max(100),
+      units: z.number().int().min(0).max(19).optional(),
+    })
+    .optional(),
+  id: z.string().regex(/^fx\d{1,3}$/),
+  parent: z.string().regex(/^(cast|state|fx\d{1,3})$/),
+  when: z.enum([
+    'combined',
+    'applied',
+    'hit',
+    'failed',
+    'passed',
+    'start',
+    'end',
+    'enter',
+    'after',
+  ]),
+  kind: z.enum(['damage', 'heal', 'condition', 'temp', 'cleanse', 'move', 'kill', 'stabilize']),
+  distance: z.number().int().min(-100).max(100).optional(),
+  repeat: z.enum(['none', 'str', 'dex', 'con', 'int', 'wis', 'cha']).optional(),
+  choices: z.array(z.enum(conditionIds)).max(12).optional(),
+  optionalMove: z.boolean().optional(),
+  untilSaved: z.boolean().optional(),
+  onlyLargeOrSmaller: z.boolean().optional(),
+  relation: relationSchema,
+  count: z.number().int().min(0).max(20),
+  sides: z.enum(['4', '6', '8', '10', '12', '20']),
+  bonus: z.number().int().min(-30).max(30),
+  damage: z.string().max(40),
+  condition: z.enum(conditionIds),
+  rounds: z.number().int().min(1).max(600),
+  save: z.enum(['none', 'str', 'dex', 'con', 'int', 'wis', 'cha']),
+  half: z.boolean(),
+});
+export type SpellStep = z.infer<typeof stepSchema>;
+export const stepsSchema = z
+  .array(stepSchema)
+  .max(16)
+  .refine((rows) => {
+    const seen = new Set<string>();
+    for (const r of rows) {
+      if (
+        (r.when === 'combined' &&
+          (r.kind !== 'damage' || r.save !== 'none' || r.logic || r.relation !== 'all')) ||
+        seen.has(r.id) ||
+        (r.when === 'after') !== (r.parent !== 'cast') ||
+        (r.parent.startsWith('fx') &&
+          (!seen.has(r.parent) || !rows.some((p) => p.id === r.parent && p.kind === 'condition')))
+      )
+        return false;
+      seen.add(r.id);
+    }
+    return true;
+  }, 'Połącz efekt po zakończeniu z wcześniejszym stanem.');
 const concentrationSchema = z.object({
+  moveZoneFeet: z.number().int().min(0).max(500).optional(),
+  driftFeet: z.number().int().min(0).max(100).optional(),
+  driftRound: z.number().int().optional(),
+  autoAnchored: z.boolean().optional(),
+  burns: z
+    .array(
+      pointSchema.extend({
+        top: z.number().nonnegative().optional(),
+        until: z.number().int().nullable(),
+        actor: z.string(),
+      }),
+    )
+    .optional(),
+  steps: stepsSchema.optional(),
+  spellDC: z.number().optional(),
+  relation: relationSchema.optional(),
   id: z.string(),
   actorId: z.string(),
   label: z.string(),
@@ -184,11 +302,27 @@ const concentrationSchema = z.object({
   tags: z.array(z.string()).optional(),
 });
 export const combatSchema = z.object({
+  followups: z
+    .array(
+      z.object({
+        anchor: z.string(),
+        target: z.string(),
+        source: z.string(),
+        label: z.string(),
+        dc: z.number(),
+        steps: stepsSchema,
+        parent: z.string(),
+      }),
+    )
+    .optional(),
   active: z.boolean(),
   phase: z.enum(['initiative', 'active']).default('active'),
   revision: z.number().int(),
   round: z.number().int().min(0),
   currentId: z.string().nullable(),
+  legendaryPause: z.boolean().optional(),
+  weather: z.enum(weatherNames).optional(),
+  currentWeather: z.enum(weatherNames).optional(),
   actors: z.array(actorSchema),
   opportunities: z
     .array(
@@ -196,6 +330,7 @@ export const combatSchema = z.object({
         id: z.string(),
         actorId: z.string(),
         targetId: z.string(),
+        projectionId: z.string().optional(),
         weaponId: z.string(),
         from: pointSchema,
       }),
@@ -228,6 +363,12 @@ export const combatSchema = z.object({
         label: z.string(),
         area: areaSchema,
         spellId: z.string().optional(),
+        steps: stepsSchema.optional(),
+        spellDC: z.number().optional(),
+        relation: relationSchema.optional(),
+        slipDC: z.number().int().min(1).max(30).optional(),
+        untilEnd: z.boolean().optional(),
+        ground: z.string().max(40).optional(),
         expiresRound: z.number().int().nullable(),
       }),
     )
@@ -270,10 +411,21 @@ export function areaContains(area: Area, point: SpatialPoint, gridSize: number) 
     dy = ((point.y - area.y) / gridSize) * 5;
   const x = dx * Math.cos(area.angle) + dy * Math.sin(area.angle),
     y = -dx * Math.sin(area.angle) + dy * Math.cos(area.angle);
+  if (area.heightFeet && ((point.altitude ?? 0) < (area.altitude ?? 0) || dz > area.heightFeet))
+    return false;
+  if (area.shape === 'circle' && (area.ring || area.heightFeet)) {
+    const radius = Math.hypot(dx, dy);
+    return (
+      radius <= area.sizeFeet + 0.01 &&
+      (!area.ring || radius >= area.sizeFeet - area.widthFeet - 0.01)
+    );
+  }
+  if (area.shape === 'line' && area.heightFeet)
+    return x >= -0.01 && x <= area.sizeFeet + 0.01 && Math.abs(y) <= area.widthFeet / 2 + 0.01;
   if (area.shape === 'circle') return Math.hypot(dx, dy, dz) <= area.sizeFeet + 0.01;
   if (area.shape === 'cube')
     return (
-      dz <= area.sizeFeet / 2 + 0.01 &&
+      (area.heightFeet !== undefined || dz <= area.sizeFeet / 2 + 0.01) &&
       Math.abs(x) <= area.sizeFeet / 2 + 0.01 &&
       Math.abs(y) <= area.sizeFeet / 2 + 0.01
     );
@@ -298,3 +450,9 @@ export const targetCount = (t: Targeting, spellLevel: number, slot: number, leve
         : 1) +
       Math.max(0, slot - spellLevel) * t.extraTargetsPerSlot,
   );
+
+export function forwardArea(a: Area, t: Targeting, size: number) {
+  if (!t.forward || t.origin !== 'caster' || a.shape !== 'cube') return a;
+  const d = ((a.sizeFeet / 2 + 2.5) * size) / 5;
+  return { ...a, x: a.x + d * Math.cos(a.angle), y: a.y + d * Math.sin(a.angle) };
+}

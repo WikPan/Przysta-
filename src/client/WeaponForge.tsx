@@ -1,6 +1,22 @@
+import { bondLabel } from '../shared/bonds';
+import { WardEditor } from './WardControls';
+import { wardSchema, wardText } from '../shared/ward';
+import { TravelEditor } from './TravelControls';
+import { travelSchema, travelSummary } from '../shared/travel';
+import { chargeFormula, arsenalSchema, armSummary } from '../shared/strikes';
+import { StrikeEditor } from './StrikeControls';
+import { DoseEditor } from './DoseControls';
+import { mixSchema, describeDose } from '../shared/doses';
+import { lightText, lightCosts } from '../shared/item-light';
+import { regenerationText, regrowthText } from '../shared/regeneration';
 import { languageChoices } from '../shared/development';
 import { races } from '../shared/rule-packs';
 const senses: Record<string, string> = {
+  absorption: 'Absorpcja czarów',
+  burst: 'Eksplozja ładunków',
+  light: 'Światło',
+  regrowth: 'Odrastanie',
+  regeneration: 'Regeneracja HP',
   darkvision: 'Widzenie w ciemności',
   language: 'Język',
   dawnAppearance: 'Zmiana wyglądu o świcie',
@@ -55,6 +71,7 @@ import {
   ChevronDown,
   Shield,
   Sparkle,
+  Footprints,
   Zap,
   Heart,
 } from 'lucide-react';
@@ -99,6 +116,10 @@ for (const { weapon: w } of itemCatalog)
 const paletteIcons: Record<string, typeof Shield> = {
   ...icons,
   defense: ShieldCheck,
+  ward: Shield,
+  reservoir: Footprints,
+  travel: Footprints,
+  arsenal: Zap,
   impact: Skull,
   reflect: ArrowLeftRight,
   event: RefreshCw,
@@ -117,6 +138,7 @@ const paletteIcons: Record<string, typeof Shield> = {
   temp: ShieldPlus,
 };
 const doses = {
+  mix: 'Receptura wieloefektowa',
   healing: 'Leczenie',
   temp: 'Tymczasowe HP',
   resistance: 'Odporność',
@@ -128,6 +150,7 @@ const doses = {
 };
 const dose = (kind: keyof typeof doses) => ({
   kind,
+  mix: kind === 'mix' ? mixSchema.parse({ parts: [{ kind: 'healing' }] }) : undefined,
   rounds: kind === 'temp' || kind === 'healing' ? undefined : 10,
   resistance: kind === 'resistance' ? ('fire' as const) : undefined,
 });
@@ -141,6 +164,7 @@ const defenses: Record<string, string> = {
   freeAction: 'Swoboda ruchu',
   mindShielding: 'Osłona umysłu',
   magicResistance: 'Przewaga na magię',
+  maximizeObjects: 'Maksimum przeciw przedmiotom',
   criticalProtection: 'Ochrona przed krytykiem',
   magicMissileImmunity: 'Blokowanie Magic Missile',
   stabilizeDying: 'Stabilizacja na początku tury',
@@ -171,6 +195,10 @@ type Block =
   | RelicKey
   | 'basic'
   | 'defense'
+  | 'ward'
+  | 'reservoir'
+  | 'travel'
+  | 'arsenal'
   | 'impact'
   | 'dose'
   | 'trait'
@@ -235,8 +263,8 @@ export function WeaponForge({
     setPowers((prev) => prev.map((p, n) => (n === index ? { ...p, ...update } : p)));
   }
   function add(key = '') {
-    if (powers.length >= 8) {
-      setHint('Limit 8 zdolności.');
+    if (powers.length >= 32) {
+      setHint('Limit 32 zdolności.');
       return;
     }
     if (key && powers.some((p) => p.key === key)) {
@@ -301,6 +329,11 @@ export function WeaponForge({
     title = name.trim() || blade?.name || initial?.name || 'Nowa broń';
   const magical = !!(
     bonus ||
+    !!draft.calling ||
+    !!draft.transformation ||
+    !!draft.ward ||
+    !!draft.travel ||
+    !!draft.arsenal ||
     draft.tier === 'magic' ||
     draft.features.length ||
     draft.reflectPercent ||
@@ -316,7 +349,7 @@ export function WeaponForge({
           id,
           name: title,
           baseType: blade.base,
-          ability: blade.ability,
+          ability: draft.arsenal?.rules.some((r) => r.kind === 'beam') ? 'finesse' : blade.ability,
           proficient: true,
           equipped: false,
           range: template?.range ?? '5 stóp',
@@ -332,6 +365,11 @@ export function WeaponForge({
   if (weapon) weapon.tags = [...new Set([...bladeTags(weapon), ...customTags])];
   const item: InventoryItem = {
     ...draft,
+    protection: undefined,
+    journey: undefined,
+    waterPints: undefined,
+    armState: undefined,
+    attuneClasses: draft.requiresAttunement ? draft.attuneClasses : undefined,
     inactiveDose: potion ? !draft.consumable : undefined,
     id,
     name: title,
@@ -342,8 +380,8 @@ export function WeaponForge({
           (t) =>
             !initial?.customTags?.includes(t) &&
             !t.startsWith('tier-') &&
-            !/^(cursed$|curse-|form-|calling$|transformation$)/.test(t) &&
-            !/^(darkvision$|except-|language-|appearance-dawn$|resist-|immune-|vulnerable-|inflict-|save-|enhancement-|critical-protection|magic-resistance)/.test(
+            !/^(bond-|cursed$|curse-|form-|calling$|transformation$)/.test(t) &&
+            !/^(water-container$|ward-|travel-|strike-|trigger-|against-|returning$|dose-|mix$|absorption$|charge-burst$|scroll$|at-will$|overdraw$|emits-light$|maximize-objects$|natural-20$|sever$|regrowth$|regeneration$|darkvision$|except-|language-|appearance-dawn$|resist-|immune-|vulnerable-|inflict-|save-|enhancement-|critical-protection|magic-resistance)/.test(
               t,
             ) &&
             !(draft.ammo && damageTypes.includes(t as (typeof damageTypes)[number])) &&
@@ -392,21 +430,112 @@ export function WeaponForge({
           : new Set(powers.map((p) => p.key)).size !== powers.length
             ? 'Każda zdolność musi być inna'
             : '';
+  for (const power of [item.calling, item.transformation]) {
+    const b = power?.bond;
+    if (!b) continue;
+    if (b.days && power?.recharge !== 'none')
+      missing = 'Wybierz odnowę po dniach albo po zdarzeniu.';
+    if (b.count + b.dice * Number(b.sides) > 40) missing = 'Maksymalnie 40 przywołań naraz.';
+    if (b.count + b.dice === 0) missing = 'Dodaj liczbę istot lub kość.';
+    if (b.parallel && ['release', 'focus'].includes(b.control))
+      missing = 'Koncentracja wymaga jednego aktywnego przywołania.';
+  }
+  if (item.ward) {
+    const p = item.ward;
+    if (
+      p.flags.includes('energy') &&
+      (!p.max ||
+        !p.level ||
+        p.restore ||
+        p.flags.some((f) => ['rescue', 'sense', 'aura', 'impervious', 'animate'].includes(f)))
+    )
+      missing = 'Energia wymaga osobnej puli bez odnowy i określonego kręgu.';
+    if (p.flags.some((f) => ['aura', 'impervious', 'animate'].includes(f)) && !p.rounds)
+      missing = 'Wpisz czas ochrony.';
+    if (p.flags.includes('transfer') && !weapon?.attackBonus)
+      missing = 'Dodaj umagicznienie broni.';
+    if (p.restore && !/^\d+$/.test(p.restore))
+      try {
+        parseDiceExpression(p.restore);
+      } catch {
+        missing = 'Sprawdź odnowę ochrony.';
+      }
+  }
+  if (item.travel) {
+    const p = item.travel;
+    if (
+      p.cost === 'passive' &&
+      (p.fly ||
+        p.minutes ||
+        p.rope ||
+        p.flags.includes('levitate') ||
+        p.flags.includes('walkFlight'))
+    )
+      missing = 'Wybierz aktywację ruchu (np. bez akcji).';
+    if (p.flags.includes('levitate') && !p.fly) missing = 'Wpisz prędkość lewitacji.';
+    if (p.slowAt && (!p.slowSpeed || (p.limit && p.slowAt >= p.limit)))
+      missing = 'Sprawdź próg i prędkość z obciążeniem.';
+    if (p.rope && !p.step) missing = 'Podaj prędkość liny.';
+    if (!!p.idleHours !== !!p.recharge || p.minimum > p.minutes)
+      missing = 'Sprawdź czas działania i odnowy.';
+  }
+  if (item.arsenal) {
+    const { max, rules, initial, recovery } = item.arsenal;
+    if (
+      !max &&
+      rules.some(
+        (r) =>
+          r.consumeKill ||
+          ['spend', 'armed'].includes(r.trigger) ||
+          ['line', 'blast', 'ram'].includes(r.kind),
+      )
+    )
+      missing = 'Ustaw liczbę ładunków broni.';
+    if (rules.some((r) => r.kind === 'beam') && !item.features.some((f) => f.light))
+      missing = 'Dodaj bloczek światła.';
+    try {
+      if (initial) chargeFormula(initial);
+      if (recovery) chargeFormula(recovery);
+    } catch {
+      missing = 'Sprawdź kości odnowy i puli broni.';
+    }
+  }
   if (item.consumable)
     try {
       parseDiceExpression(item.consumable.expression);
+      for (const p of item.consumable.mix?.parts ?? []) {
+        if (p.kind === 'healing') parseDiceExpression(p.dice);
+        if (p.kind === 'poison' && !/^([1-9]|[12]\d|30)d(4|6|8|10|12|20)$/.test(p.dice))
+          missing = 'Użyj jednej puli, np. 3d6.';
+        if (p.kind === 'coat' && item.consumable.mix?.mode !== 'gear')
+          missing = 'Wybierz odbiorcę Broń lub amunicja.';
+      }
     } catch {
       missing = 'Sprawdź wzór kości mikstury';
     }
   for (const p of powers)
-    if (!p.shared && p.recovery)
+    if (!p.shared && (p.recovery || p.surge))
       try {
-        parseDiceExpression(p.recovery);
+        if (p.recovery) parseDiceExpression(p.recovery);
+        if (p.surge) parseDiceExpression(p.surge);
       } catch {
         missing = 'Sprawdź wzór odnowienia.';
       }
   if (customTags.length > 8 || customTags.some((t) => t.length > 60) || tags.length > 80)
     missing = 'Za dużo tagów lub zbyt długa nazwa (do 8 własnych tagów po 60 znaków).';
+  if (powers.some((p, n) => p.cost > powers[poolIndex(powers, n)].max))
+    missing = 'Koszt użycia przekracza pojemność puli.';
+  if (powers.some((p) => p.scroll && (p.cost !== 1 || p.slot || p.upcast)))
+    missing = 'Zwój zużywa 1 ładunek, bez slotów i podnoszenia kręgu.';
+  if ((draft.attuneClasses?.length ?? 0) > 15 || draft.attuneClasses?.some((v) => v.length > 30))
+    missing = 'Podaj do 15 klas po maksymalnie 30 znaków.';
+  if (draft.features.some((f) => f.absorption || f.burst) && !powers.length)
+    missing = 'Dodaj zdolność z pulą ładunków.';
+  if (
+    draft.features.some((f) => f.absorption?.overflow === 'burst') &&
+    !draft.features.some((f) => f.burst)
+  )
+    missing = 'Dodaj bloczek eksplozji lub zmień zachowanie nadmiaru.';
   function commit() {
     if (missing || busy) return;
     const built = assembleItem(item, weapon, unpackItem(item, weapon));
@@ -458,6 +587,12 @@ export function WeaponForge({
           cost: 'action',
         },
       });
+    if (k === 'ward' && !draft.ward) setDraft({ ...draft, ward: wardSchema.parse({}) });
+    if (k === 'reservoir' && !draft.reservoir)
+      setDraft({ ...draft, reservoir: { capacity: 4, full: true } });
+    if (k === 'travel' && !draft.travel) setDraft({ ...draft, travel: travelSchema.parse({}) });
+    if (k === 'arsenal' && !draft.arsenal)
+      setDraft({ ...draft, arsenal: arsenalSchema.parse({ rules: [{ kind: 'damage' }] }) });
     if (k === 'impact')
       setDraft({
         ...draft,
@@ -470,11 +605,17 @@ export function WeaponForge({
         return;
       }
       const key = k === 'resist' ? 'damageResistances' : v;
+      if (
+        (key === 'light' || key === 'absorption' || key === 'burst') &&
+        draft.features.some((f) => f[key])
+      )
+        return;
       const name = senses[key] ?? defenses[key];
       const value = [
         'freeAction',
         'mindShielding',
         'magicResistance',
+        'maximizeObjects',
         'criticalProtection',
         'magicMissileImmunity',
         'stabilizeDying',
@@ -495,13 +636,23 @@ export function WeaponForge({
             source: 'item',
             enabled: true,
             [key]:
-              key === 'darkvision'
-                ? { feet: 60, mode: 'minimum' }
-                : key === 'language'
-                  ? 'Dwarvish'
-                  : key === 'dawnAppearance'
-                    ? { chance: 50, trait: 'Broda' }
-                    : value,
+              key === 'absorption'
+                ? { rate: 1, overflow: 'cap' }
+                : key === 'burst'
+                  ? { radius: 30, dc: 17, escape: 50, multiplier: 2, type: 'force' }
+                  : key === 'light'
+                    ? { bright: 10, dim: 10, cost: 'free' }
+                    : key === 'regrowth'
+                      ? { unit: 'days', bonus: 1, sides: 6 }
+                      : key === 'regeneration'
+                        ? { minutes: 10, amount: 1, sides: 6 }
+                        : key === 'darkvision'
+                          ? { feet: 60, mode: 'minimum' }
+                          : key === 'language'
+                            ? 'Dwarvish'
+                            : key === 'dawnAppearance'
+                              ? { chance: 50, trait: 'Broda' }
+                              : value,
           }),
         ],
       });
@@ -589,6 +740,10 @@ export function WeaponForge({
           <ForgeGlyph id={v} />
         ) : k === 'resist' ? (
           <Shield size={17} />
+        ) : k === 'defense' && v === 'regrowth' ? (
+          <RefreshCw size={18} />
+        ) : k === 'defense' && v === 'regeneration' ? (
+          <Heart size={18} />
         ) : k === 'defense' && v === 'darkvision' ? (
           <Eye size={18} />
         ) : k === 'defense' && v === 'language' ? (
@@ -736,7 +891,10 @@ export function WeaponForge({
           );
         } else if (powerIndex !== undefined && drag.k === 'spell') {
           setFocus(powerIndex);
-          patch({ key: drag.v, castLevel: undefined }, powerIndex);
+          patch(
+            { key: drag.v, castLevel: undefined, rounds: undefined, areaFeet: undefined },
+            powerIndex,
+          );
         } else attach(drag.k, drag.v, index);
         setDrag(null);
       },
@@ -981,7 +1139,7 @@ export function WeaponForge({
       x: 114,
       y,
       w: 456,
-      h: 244,
+      h: draft.consumable.mix ? 650 : 244,
       body: (() => {
         if (!draft.consumable) return null;
         return (
@@ -1008,7 +1166,12 @@ export function WeaponForge({
                 ))}
               </select>
             </label>
-            {draft.consumable.rounds ? (
+            {draft.consumable.mix ? (
+              <DoseEditor
+                mix={draft.consumable.mix}
+                update={(mix) => setDraft({ ...draft, consumable: { ...draft.consumable!, mix } })}
+              />
+            ) : draft.consumable.rounds ? (
               <label>
                 Rundy
                 <input
@@ -1097,7 +1260,7 @@ export function WeaponForge({
       })(),
     });
   if (draft.consumable) {
-    y += 266;
+    y += draft.consumable.mix ? 672 : 266;
     place({
       id: 'remove-dose',
       title: 'Użycie',
@@ -1320,7 +1483,108 @@ export function WeaponForge({
     });
     y += 280;
   }
+  if (draft.ward) {
+    place({
+      id: 'ward',
+      title: 'Ochrona i reakcje',
+      x: 84,
+      y,
+      w: 506,
+      h: 604,
+      body: (
+        <WardEditor
+          p={draft.ward}
+          change={(ward) => setDraft({ ...draft, ward, protection: undefined })}
+        />
+      ),
+    });
+    y += 628;
+  }
+  if (draft.reservoir) {
+    const r = draft.reservoir;
+    place({
+      id: 'reservoir',
+      title: 'Zbiornik wody',
+      x: 84,
+      y,
+      w: 390,
+      h: 212,
+      body: (
+        <div>
+          <label>
+            Pojemność w pintach
+            <input
+              type="number"
+              min={1}
+              max={800}
+              value={r.capacity}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  reservoir: {
+                    ...r,
+                    capacity: Math.max(1, Math.min(800, Math.trunc(+e.target.value))),
+                  },
+                })
+              }
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={r.full}
+              onChange={(e) => setDraft({ ...draft, reservoir: { ...r, full: e.target.checked } })}
+            />
+            Pełny na start
+          </label>
+          <small>8 pt = 1 galon. Podaj masę pustego pojemnika.</small>
+          <button
+            type="button"
+            onClick={() => setDraft({ ...draft, reservoir: undefined, waterPints: undefined })}
+          >
+            Usuń zbiornik
+          </button>
+        </div>
+      ),
+    });
+    y += 236;
+  }
+  if (draft.travel) {
+    place({
+      id: 'travel',
+      title: 'Ruch i otoczenie',
+      x: 84,
+      y,
+      w: 506,
+      h: 580,
+      body: (
+        <TravelEditor
+          p={draft.travel}
+          change={(travel) => setDraft({ ...draft, travel, journey: undefined })}
+        />
+      ),
+    });
+    y += 604;
+  }
+  if (draft.arsenal) {
+    place({
+      id: 'arsenal',
+      title: 'Reguły broni',
+      x: 84,
+      y,
+      w: 506,
+      h: 624,
+      body: (
+        <StrikeEditor
+          a={draft.arsenal}
+          change={(arsenal) => setDraft({ ...draft, arsenal, armState: undefined })}
+        />
+      ),
+    });
+    y += 648;
+  }
   let cells = 0;
+  const cellH = draft.features.some((f) => f.light) ? 203 : 142;
   function effect(id: string, title: string, body: Tile['body']) {
     const n = cells++;
     place({
@@ -1328,9 +1592,9 @@ export function WeaponForge({
       title,
       body,
       x: n % 2 ? 354 : 24,
-      y: y + Math.floor(n / 2) * 142,
+      y: y + Math.floor(n / 2) * cellH,
       w: 300,
-      h: id.startsWith('feature-') ? 126 : 84,
+      h: id.startsWith('feature-') ? cellH - 16 : 84,
     });
   }
   if (draft.reflectPercent)
@@ -1359,7 +1623,7 @@ export function WeaponForge({
       id: 'effect-' + n,
       title: bonusTitle(b.target) + ' · ' + (n + 1),
       x: 112,
-      y: y + Math.ceil(cells / 2) * 142,
+      y: y + Math.ceil(cells / 2) * cellH,
       w: 460,
       h: ['Test sytuacyjny', 'Modyfikacja cechy'].includes(bonusTitle(b.target)) ? 200 : 158,
       body: (
@@ -1407,7 +1671,264 @@ export function WeaponForge({
       key ? defenses[key] : f.name,
       <div className="forge-trait">
         <div className="fb-row">
-          {f.darkvision ? (
+          {f.absorption ? (
+            <div className="wf-grid">
+              <label>
+                Ład. / krąg
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={f.absorption.rate}
+                  onChange={(e) =>
+                    update({ absorption: { ...f.absorption!, rate: bounded(e.target.value, 10) } })
+                  }
+                />
+              </label>
+              <label>
+                Nadmiar
+                <select
+                  value={f.absorption.overflow}
+                  onChange={(e) =>
+                    update({
+                      absorption: {
+                        ...f.absorption!,
+                        overflow: e.target.value as 'cap' | 'reject' | 'burst',
+                      },
+                    })
+                  }
+                >
+                  <option value="cap">Odrzuć nadmiar</option>
+                  <option value="reject">Blokuj</option>
+                  <option value="burst">Eksplozja</option>
+                </select>
+              </label>
+            </div>
+          ) : f.burst ? (
+            <div className="burst-options">
+              {(['radius', 'dc', 'escape', 'multiplier'] as const).map((k, i) => (
+                <label key={k}>
+                  {['Stopy', 'ST ZR', 'Plan %', 'Skala'][i]}
+                  <input
+                    type="number"
+                    min={[3, 1, 0, 1][i]}
+                    max={[300, 40, 100, 20][i]}
+                    value={f.burst![k]}
+                    onChange={(e) =>
+                      update({
+                        burst: {
+                          ...f.burst!,
+                          [k]: Math.min(
+                            [300, 40, 100, 20][i],
+                            Math.max([3, 1, 0, 1][i], Math.trunc(+e.target.value)),
+                          ),
+                        },
+                      })
+                    }
+                  />
+                </label>
+              ))}
+              <select
+                aria-label="Typ eksplozji"
+                value={f.burst.type}
+                onChange={(e) =>
+                  update({
+                    burst: { ...f.burst!, type: e.target.value as (typeof damageTypes)[number] },
+                  })
+                }
+              >
+                {damageTypes.map((t) => (
+                  <option key={t} value={t}>
+                    {damageNames[t]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : f.light ? (
+            <div className="light-inputs">
+              {(['bright', 'dim'] as const).map((k) => (
+                <label key={k}>
+                  {k === 'bright' ? 'Jasno' : 'Półmrok +'}
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    aria-label={
+                      k === 'bright' ? 'Jasne światło (stopy)' : 'Dodatkowy półmrok (stopy)'
+                    }
+                    value={f.light![k]}
+                    onChange={(e) =>
+                      update({
+                        light: {
+                          ...f.light!,
+                          [k]: Math.min(
+                            1000,
+                            Math.max(
+                              f.light![k === 'bright' ? 'dim' : 'bright'] ? 0 : 1,
+                              Math.trunc(+e.target.value),
+                            ),
+                          ),
+                        },
+                      })
+                    }
+                  />
+                </label>
+              ))}
+              <label>
+                Włączanie
+                <select
+                  aria-label="Włączanie światła"
+                  value={f.light.cost}
+                  onChange={(e) =>
+                    update({
+                      light: { ...f.light!, cost: e.target.value as keyof typeof lightCosts },
+                    })
+                  }
+                >
+                  {Object.entries(lightCosts).map(([v, n]) => (
+                    <option key={v} value={v}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Minuty
+                <input
+                  type="number"
+                  aria-label="Czas świecenia (0 bez limitu)"
+                  min={0}
+                  max={1440}
+                  value={f.light.minutes ?? 0}
+                  onChange={(e) =>
+                    update({ light: { ...f.light!, minutes: bounded(e.target.value, 1440) } })
+                  }
+                />
+              </label>
+              <label style={{ gridColumn: 'span 2' }}>
+                Aura przewagi
+                <select
+                  aria-label="Aura przewagi w świetle"
+                  value={f.light.alignment ?? ''}
+                  onChange={(e) =>
+                    update({
+                      light: { ...f.light!, alignment: (e.target.value as 'good') || undefined },
+                    })
+                  }
+                >
+                  <option value="">Brak</option>
+                  <option value="all">Wszyscy</option>
+                  <option value="good">Dobro</option>
+                  <option value="neutral">Neutralność</option>
+                  <option value="evil">Zło</option>
+                </select>
+              </label>
+            </div>
+          ) : f.regrowth ? (
+            <div className="regrowth-inputs">
+              <select
+                aria-label="Kość odrastania"
+                value={f.regrowth.sides}
+                onChange={(e) =>
+                  update({
+                    regrowth: {
+                      ...f.regrowth!,
+                      bonus: Math.max(+e.target.value ? 0 : 1, f.regrowth!.bonus),
+                      sides: Number(e.target.value) as NonNullable<typeof f.regrowth>['sides'],
+                    },
+                  })
+                }
+              >
+                {[0, 4, 6, 8, 10, 12, 20].map((v) => (
+                  <option key={v} value={v}>
+                    {v ? '1d' + v : 'Stałe'}
+                  </option>
+                ))}
+              </select>
+              <span>+</span>
+              <input
+                aria-label="Stały czas odrastania"
+                type="number"
+                min={f.regrowth.sides ? 0 : 1}
+                max={1000}
+                value={f.regrowth.bonus}
+                onChange={(e) =>
+                  update({
+                    regrowth: {
+                      ...f.regrowth!,
+                      bonus: Math.max(
+                        f.regrowth!.sides ? 0 : 1,
+                        Math.min(1000, Math.floor(+e.target.value)),
+                      ),
+                    },
+                  })
+                }
+              />
+              <select
+                aria-label="Jednostka odrastania"
+                value={f.regrowth.unit}
+                onChange={(e) =>
+                  update({
+                    regrowth: {
+                      ...f.regrowth!,
+                      unit: e.target.value as 'minutes' | 'hours' | 'days',
+                    },
+                  })
+                }
+              >
+                <option value="minutes">minuty</option>
+                <option value="hours">godziny</option>
+                <option value="days">dni</option>
+              </select>
+            </div>
+          ) : f.regeneration ? (
+            <div className="regen-inputs">
+              <input
+                aria-label="Wartość regeneracji"
+                type="number"
+                min={1}
+                max={100}
+                value={f.regeneration.amount}
+                onChange={(e) =>
+                  update({
+                    regeneration: { ...f.regeneration!, amount: bounded(e.target.value, 100) },
+                  })
+                }
+              />
+              <select
+                aria-label="Kość regeneracji"
+                value={f.regeneration.sides}
+                onChange={(e) =>
+                  update({
+                    regeneration: {
+                      ...f.regeneration!,
+                      sides: Number(e.target.value) as NonNullable<typeof f.regeneration>['sides'],
+                    },
+                  })
+                }
+              >
+                {[0, 4, 6, 8, 10, 12, 20].map((v) => (
+                  <option key={v} value={v}>
+                    {v ? 'd' + v : 'HP'}
+                  </option>
+                ))}
+              </select>
+              <span>co</span>
+              <input
+                aria-label="Odstęp w minutach"
+                type="number"
+                min={1}
+                max={1440}
+                value={f.regeneration.minutes}
+                onChange={(e) =>
+                  update({
+                    regeneration: { ...f.regeneration!, minutes: bounded(e.target.value, 1440) },
+                  })
+                }
+              />
+              <span>min</span>
+            </div>
+          ) : f.darkvision ? (
             <>
               <select
                 aria-label="Tryb widzenia"
@@ -1588,7 +2109,14 @@ export function WeaponForge({
   y += Math.ceil(cells / 2) * 142;
   for (const kind of ['curse', 'transformation', 'calling'] as const)
     if (draft[kind]) {
-      const h = kind === 'curse' ? (draft.curse?.target === 'vulnerability' ? 310 : 238) : 306;
+      const h =
+        kind === 'curse'
+          ? draft.curse?.target === 'vulnerability'
+            ? 310
+            : 238
+          : kind === 'calling'
+            ? 536
+            : 443;
       place({
         id: kind,
         title: relicLabels[kind],
@@ -1633,7 +2161,17 @@ export function WeaponForge({
               aria-label={n ? 'Zdolność ' + (n + 1) : 'Czar broni'}
               value={p.key}
               onFocus={() => setFocus(n)}
-              onChange={(e) => patch({ key: e.target.value, castLevel: undefined }, n)}
+              onChange={(e) =>
+                patch(
+                  {
+                    key: e.target.value,
+                    castLevel: undefined,
+                    rounds: undefined,
+                    areaFeet: undefined,
+                  },
+                  n,
+                )
+              }
             >
               <option value="">Wybierz zdolność…</option>
               {powerList.map((s) => (
@@ -1788,6 +2326,10 @@ export function WeaponForge({
         ) : (
           <>
             {category('Uniwersalne', [
+              ['ward', '', 'Ochrona i reakcje'],
+              ['travel', '', 'Ruch i otoczenie'],
+              ['reservoir', '', 'Zbiornik wody'],
+              ['arsenal', '', 'Reguły broni'],
               ...(!other
                 ? ([
                     ['die', '4', 'Kość'],
@@ -1803,6 +2345,11 @@ export function WeaponForge({
                     ['passive', 'ac', 'Premia KP'],
                     ['passive', 'weaponTraining', 'Biegłość'],
                     ['passive', 'scoreFloor:str', 'Modyfikacja cechy'],
+                    ['defense', 'absorption', senses.absorption],
+                    ['defense', 'burst', senses.burst],
+                    ['defense', 'light', senses.light],
+                    ['defense', 'regrowth', senses.regrowth],
+                    ['defense', 'regeneration', senses.regeneration],
                     ['defense', 'darkvision', senses.darkvision],
                     ['defense', 'language', senses.language],
                     ['defense', 'dawnAppearance', senses.dawnAppearance],
@@ -1864,7 +2411,11 @@ export function WeaponForge({
         {(blade || other) && !isolated && (
           <div className="fb-tools">
             {!isolated && (
-              <button style={{ marginTop: 12 }} disabled={powers.length >= 8} onClick={() => add()}>
+              <button
+                style={{ marginTop: 12 }}
+                disabled={powers.length >= 32}
+                onClick={() => add()}
+              >
                 <Plus size={14} />
                 Kolejna zdolność
               </button>
@@ -1923,8 +2474,39 @@ export function WeaponForge({
               Tylko dla czarującego
             </label>
           )}
+          {draft.requiresAttunement && (
+            <label>
+              Klasy uprawnione do dostrojenia
+              <input
+                key={draft.id}
+                defaultValue={draft.attuneClasses?.join(', ')}
+                placeholder="np. bard, cleric, druid"
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    attuneClasses: e.target.value
+                      .toLowerCase()
+                      .split(',')
+                      .map((x) => x.trim())
+                      .filter(Boolean),
+                  })
+                }
+              />
+            </label>
+          )}
           <div className="wf-stats">
             <h3>Statystyki</h3>
+            {draft.ward && <small>{wardText(draft.ward)}</small>}
+            {draft.reservoir && (
+              <small>
+                Woda · {draft.reservoir.full ? draft.reservoir.capacity : 0}/
+                {draft.reservoir.capacity} pt
+              </small>
+            )}
+            {draft.travel && <small>{travelSummary(draft.travel)}</small>}
+            {draft.arsenal?.rules.map((r, n) => (
+              <p key={n}>{armSummary(r)}</p>
+            ))}
             <h2>
               {title}
               {bonus ? ' +' + bonus : ''}
@@ -1935,9 +2517,11 @@ export function WeaponForge({
                   ' × ' +
                   doses[draft.consumable.kind] +
                   ' · ' +
-                  (draft.consumable.rounds
-                    ? draft.consumable.rounds + ' rund'
-                    : draft.consumable.expression)
+                  (draft.consumable.mix
+                    ? draft.consumable.mix.parts.map(describeDose).join(' + ')
+                    : draft.consumable.rounds
+                      ? draft.consumable.rounds + ' rund'
+                      : draft.consumable.expression)
                 : draft.ammo
                   ? draft.quantity +
                     ' × ' +
@@ -1966,14 +2550,31 @@ export function WeaponForge({
               return p ? (
                 <small key={k}>
                   {relicLabels[k]} ·{' '}
-                  {p.template?.name ?? beastForms.find((f) => f.id === p.form)?.name} · {p.minutes}{' '}
-                  min · {p.max} × {events[p.recharge]}
+                  {p.bond?.group.length
+                    ? 'Losowa forma'
+                    : (p.template?.name ?? beastForms.find((f) => f.id === p.form)?.name)}{' '}
+                  · {p.max} użyć
+                  {!p.bond || p.bond.end === 'time' ? ' · ' + p.minutes + ' min' : ''}
+                  {p.bond ? ' · ' + bondLabel(p.bond) : ' · ' + events[p.recharge]}
                 </small>
               ) : null;
             })}
             {draft.features.map((f) => (
               <small key={f.id}>
                 {f.name}
+                {f.burst &&
+                  ' · ' +
+                    f.burst.radius +
+                    ' stóp, ST ' +
+                    f.burst.dc +
+                    ' · ×' +
+                    [4, 3, 2].map((n) => n * f.burst!.multiplier).join('/') +
+                    ' · właściciel ×' +
+                    8 * f.burst.multiplier}
+                {f.absorption && ' · ' + f.absorption.rate + ' ład./krąg · pula 1'}
+                {f.light && ' · ' + lightText(f.light)}
+                {f.regrowth && ' · ' + regrowthText(f.regrowth) + ' · ciągle min. 1 HP'}
+                {f.regeneration && ' · ' + regenerationText(f.regeneration) + ' · od 1 HP'}
                 {f.darkvision &&
                   ' · ' +
                     (f.darkvision.mode === 'add' ? '+' : 'min. ') +
@@ -2019,7 +2620,9 @@ export function WeaponForge({
                 {powerList.find((a) => a.id === p.key)?.name ?? 'Zdolność ' + (n + 1)}
                 <b>
                   {p.shared ? 'Wspólna · ' : ''}
-                  {powers[poolIndex(powers, n)].max} pkt
+                  {p.cost
+                    ? p.cost + ' / ' + powers[poolIndex(powers, n)].max + ' pkt'
+                    : 'Bez limitu'}
                 </b>
               </button>
             ))}
@@ -2099,6 +2702,169 @@ export function WeaponForge({
               <h4>
                 {spell?.name ?? 'Ładunki'} · {current.shared ? powers[owner].max : max} pkt
               </h4>
+              {spell && spell.id !== layHands && (
+                <>
+                  <div className="wf-grid">
+                    <label>
+                      Ładunki za użycie
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={current.cost}
+                        onChange={(e) =>
+                          patch({ cost: Math.max(0, Math.min(100, Math.trunc(+e.target.value))) })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Aktywacja
+                      <select
+                        value={current.action ?? ''}
+                        onChange={(e) =>
+                          patch({ action: (e.target.value || undefined) as PowerDraft['action'] })
+                        }
+                      >
+                        <option value="">Jak czar</option>
+                        <option value="action">Akcja</option>
+                        <option value="bonus">Bonusowa</option>
+                        <option value="free">Bez akcji</option>
+                      </select>
+                    </label>
+                  </div>
+                  <small>
+                    {!current.cost
+                      ? 'Bez limitu użyć na podstawowym kręgu'
+                      : 'Koszt pobierany z połączonej puli'}
+                  </small>
+                  <div className="wf-grid">
+                    <label>
+                      Cel mocy
+                      <select
+                        value={current.target ?? ''}
+                        onChange={(e) =>
+                          patch({ target: (e.target.value || undefined) as PowerDraft['target'] })
+                        }
+                      >
+                        {Object.entries({
+                          '': 'Jak czar',
+                          self: 'Właściciel',
+                          humanoid: 'Humanoid',
+                          object: 'Obiekt',
+                          beast: 'Bestia',
+                          'simple-beast': 'Bestia INT ≤ 3',
+                          aquatic: 'Bestia wodna',
+                        }).map(([v, n]) => (
+                          <option key={v} value={v}>
+                            {n}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {spell.durationRounds > 0 && (
+                      <label>
+                        Czas w rundach
+                        <input
+                          type="number"
+                          placeholder={String(spell.durationRounds)}
+                          value={current.rounds ?? ''}
+                          min={1}
+                          max={10000}
+                          onChange={(e) =>
+                            patch({
+                              rounds: e.target.value
+                                ? Math.max(1, bounded(e.target.value, 10000))
+                                : undefined,
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                    {spell.targeting.kind === 'area' && (
+                      <label>
+                        {spell.targeting.shape === 'circle' ? 'Promień' : 'Rozmiar'} w stopach
+                        <input
+                          type="number"
+                          placeholder={String(spell.targeting.sizeFeet)}
+                          value={current.areaFeet ?? ''}
+                          min={5}
+                          max={1000}
+                          onChange={(e) =>
+                            patch({
+                              areaFeet: e.target.value
+                                ? Math.max(5, bounded(e.target.value, 1000))
+                                : undefined,
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                    <label>
+                      Zasięg w stopach
+                      <input
+                        type="number"
+                        placeholder={String(spell.targeting.rangeFeet)}
+                        value={current.rangeFeet ?? ''}
+                        min={1}
+                        max={10000}
+                        onChange={(e) =>
+                          patch({
+                            rangeFeet: e.target.value ? bounded(e.target.value, 10000) : undefined,
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                  <label>
+                    Wymagana koncentracja
+                    <select
+                      value={current.requiresFocus ?? ''}
+                      onChange={(e) => patch({ requiresFocus: e.target.value || undefined })}
+                    >
+                      <option value="">Bez warunku</option>
+                      {powerList
+                        .filter((v) => v.concentration)
+                        .map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label>
+                    Wymagana biegłość w narzędziu
+                    <input
+                      maxLength={60}
+                      placeholder="np. Instrumenty dęte"
+                      value={current.tool ?? ''}
+                      onChange={(e) => patch({ tool: e.target.value || undefined })}
+                    />
+                  </label>
+                  {(current.upcast || current.key === 'restore-slot') && (
+                    <label>
+                      Najwyższy krąg
+                      <input
+                        type="number"
+                        min={spell.level}
+                        max={9}
+                        value={current.maxLevel ?? 9}
+                        onChange={(e) =>
+                          patch({ maxLevel: Math.max(spell.level, bounded(e.target.value, 9)) })
+                        }
+                      />
+                    </label>
+                  )}
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!!current.scroll}
+                      onChange={(e) => patch({ scroll: e.target.checked })}
+                    />
+                    Odczyt ze zwoju · zużyj sztukę
+                  </label>
+                  {spell.automation === 'manual' && <small>{spell.description}</small>}
+                </>
+              )}
               {focus > 0 && (
                 <label>
                   Pula ładunków
@@ -2204,6 +2970,44 @@ export function WeaponForge({
                     />{' '}
                     Ryzyko zniszczenia
                   </label>
+                  <label>
+                    Przeciążenie · narastające ryzyko (%)
+                    <input
+                      type="number"
+                      placeholder="0 = wyłączone"
+                      min={0}
+                      max={100}
+                      value={current.risk ?? ''}
+                      onChange={(e) =>
+                        patch({ risk: +e.target.value ? bounded(e.target.value, 100) : undefined })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Po wyczerpaniu
+                    <select
+                      value={current.empty ?? ''}
+                      onChange={(e) =>
+                        patch({
+                          empty: (e.target.value || undefined) as PowerDraft['empty'],
+                          destroy: false,
+                        })
+                      }
+                    >
+                      <option value="">Standardowo</option>
+                      <option value="consume">Zużyj sztukę</option>
+                      <option value="mundane">1 na k20 · zwykła broń</option>
+                      <option value="lose">1 na k20 · zachowaj premię broni</option>
+                    </select>
+                  </label>
+                  <label>
+                    Odnowa na 20 przy wyczerpaniu
+                    <input
+                      placeholder="np. 1d8+2"
+                      value={current.surge ?? ''}
+                      onChange={(e) => patch({ surge: e.target.value || undefined })}
+                    />
+                  </label>
                   {current.recovery && (
                     <small>
                       Losowa odnowa {current.recovery}. Zmień liczbę odzyskiwanych punktów, aby
@@ -2220,7 +3024,9 @@ export function WeaponForge({
                   <input
                     type="checkbox"
                     checked={current.upcast}
-                    onChange={(e) => patch({ upcast: e.target.checked, castLevel: undefined })}
+                    onChange={(e) =>
+                      patch({ upcast: e.target.checked, castLevel: undefined, maxLevel: undefined })
+                    }
                   />{' '}
                   Wyższy krąg za dodatkowy ładunek
                 </label>

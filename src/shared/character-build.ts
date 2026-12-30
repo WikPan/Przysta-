@@ -1,10 +1,13 @@
+import { domainPower, powers } from './domain-powers.js';
+import { subclassFeatures } from './subclass-tracks.js';
+import { blockSummary, designLevel, unlocked } from './designs.js';
 import { abilityScore } from './character-extras.js';
 import { featRules } from './feat-rules.js';
 import { ancestryTraits } from './ancestry.js';
 import { classMilestones } from './class-milestones.js';
 import { modifier, type Character } from './characters.js';
 import { featureSchema, featureLibrary } from './character-extras.js';
-import { feats, hasSubclass, classLevel } from './rule-packs.js';
+import { feats } from './rule-packs.js';
 export function generatedFeatures(c: Character) {
   const p = c.progression!,
     race = p.raceId;
@@ -33,12 +36,89 @@ export function generatedFeatures(c: Character) {
           tags: ['class-feature', `class:${cl.classId}`, `level:${level}`, 'rules-2014'],
         });
     }
+  for (const cl of p.classes) {
+    for (const [i, t] of subclassFeatures(cl.subclassId).entries()) {
+      if (t.level > cl.level) continue;
+      const props: Record<string, object> = {
+        'Inured to Undeath': { damageResistances: ['necrotic'] },
+        'Thought Shield': { damageResistances: ['psychic'] },
+        'Beguiling Defenses': { immuneConditions: ['charmed'] },
+        'Avatar of Battle': { nonmagicalResistances: ['bludgeoning', 'piercing', 'slashing'] },
+        'Nature’s Ward': {
+          immuneTags: ['disease'],
+          immuneConditions: ['poisoned'],
+          damageImmunities: ['poison'],
+        },
+      };
+      add('sub-' + cl.classId + '-' + i, t.name, {
+        source: 'class',
+        description:
+          cl.subclassId +
+          ' · poziom ' +
+          t.level +
+          '. ' +
+          (powers.find((x) => x.branch === cl.subclassId && x.name === t.name)?.hint ??
+            (props[t.name] ? 'Ochrona działa automatycznie.' : 'Efekty sytuacyjne potwierdza MG.')),
+        tags: ['subclass', 'subclass-' + cl.subclassId, 'class-level-' + t.level],
+        ...props[t.name],
+      });
+    }
+  }
+  for (const d of p.designs ?? [])
+    if (designLevel(p, d))
+      add('profile-' + d.type + '-' + d.base, d.name, {
+        source: d.type === 'race' ? 'ancestry' : 'class',
+        description: d.description || 'Własna definicja',
+        tags: ['forge', d.type, ...d.tags],
+      });
+  for (const { b, id, d } of unlocked(p))
+    add(id, b.name, {
+      source: d.type === 'race' ? 'ancestry' : 'class',
+      tags: ['forge', 'class-level-' + b.level, ...(b.effect === 'tag' ? [b.key] : [])],
+      description: blockSummary(b) + ' · ' + b.note,
+      ...(b.effect === 'domainPower' && b.key === 'natureWard'
+        ? { damageImmunities: ['poison'], immuneConditions: ['poisoned'], immuneTags: ['disease'] }
+        : {}),
+      ...(b.effect === 'domainPower' && b.key === 'inured'
+        ? { damageResistances: ['necrotic'] }
+        : {}),
+      ...(b.effect === 'domainPower' && b.key === 'thoughtShield'
+        ? { damageResistances: ['psychic'] }
+        : {}),
+      ...(b.effect === 'domainPower' && b.key === 'beguiling'
+        ? { immuneConditions: ['charmed'] }
+        : {}),
+      ...(b.effect === 'resist'
+        ? { damageResistances: [b.key] }
+        : b.effect === 'immune'
+          ? { damageImmunities: [b.key] }
+          : b.effect === 'vision'
+            ? { darkvision: { feet: b.value, mode: 'minimum' } }
+            : b.effect === 'language'
+              ? { language: b.key }
+              : b.effect === 'magicSave'
+                ? { magicResistance: true }
+                : {}),
+    });
   if (['elf', 'half-elf'].includes(race)) add('fey', 'Fey Ancestry', featureLibrary[0]);
   if (race === 'dwarf' || (race === 'halfling' && p.subraceId === 'stout'))
     add('poison-resistance', 'Dwarven / Stout Resilience', {
       damageResistances: ['poison'],
       saveAdvantageDamageTypes: ['poison'],
       advantageConditions: ['poisoned'],
+    });
+  if (domainPower(c, 'dragonAncestor'))
+    add('dragon-language', 'Dragon Ancestor · język', { language: 'Draconic' });
+  if (domainPower(c, 'gift'))
+    add('gift-resist', 'Elemental Gift · odporność', {
+      damageResistances: [
+        (
+          { dao: 'bludgeoning', djinni: 'thunder', marid: 'cold', efreeti: 'fire' } as Record<
+            string,
+            string
+          >
+        )[p.choices.genieKind?.[0]] ?? 'bludgeoning',
+      ],
     });
   if (race === 'tiefling') add('hellish', 'Hellish Resistance', { damageResistances: ['fire'] });
   if (race === 'dragonborn')
@@ -79,9 +159,10 @@ export function profileHP(c: Character) {
     con = modifier(abilityScore(c, 'con'));
   return Math.max(
     1,
-    p.hpHistory.reduce((sum, h) => sum + Math.max(1, h.value + con), 0) +
+    unlocked(p).reduce((sum, { b, level }) => sum + (b.effect === 'hp' ? b.value * level : 0), 0) +
+      p.hpHistory.reduce((sum, h) => sum + Math.max(1, h.value + con), 0) +
       (p.raceId === 'dwarf' && p.subraceId === 'hill' ? c.level : 0) +
       (p.feats.includes('tough') ? 2 * c.level : 0) +
-      (hasSubclass(c, 'draconic-bloodline') ? classLevel(c, 'sorcerer') : 0),
+      (domainPower(c, 'scales')?.rank ?? 0),
   );
 }

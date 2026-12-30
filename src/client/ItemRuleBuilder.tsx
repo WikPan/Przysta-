@@ -177,11 +177,58 @@ export function ItemRuleBuilder({
                 <label>
                   <input
                     type="checkbox"
+                    disabled={!!r.natural20}
                     checked={r.criticalOnly}
                     onChange={(e) => patch({ criticalOnly: e.target.checked })}
                   />
                   Tylko trafienie krytyczne
                 </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!r.natural20}
+                    onChange={(e) => patch({ natural20: e.target.checked, criticalOnly: false })}
+                  />
+                  Naturalne 20 · bez podwojenia dodatkowych kości
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!r.whileLit}
+                    onChange={(e) => patch({ whileLit: e.target.checked })}
+                  />
+                  Gdy przedmiot świeci
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!r.creaturesOnly}
+                    onChange={(e) => patch({ creaturesOnly: e.target.checked })}
+                  />
+                  Tylko przeciw istotom
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!r.severAt}
+                    onChange={(e) => patch({ severAt: e.target.checked ? 20 : undefined })}
+                  />
+                  Odcięcie części ciała
+                </label>
+                {r.severAt && (
+                  <label>
+                    Próg na dodatkowym k20
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={r.severAt}
+                      onChange={(e) =>
+                        patch({ severAt: Math.max(1, Math.min(20, Math.floor(+e.target.value))) })
+                      }
+                    />
+                  </label>
+                )}
               </div>
             </div>
             <div className="rule-step">

@@ -1,3 +1,4 @@
+import { startCreatureDrag } from './companion';
 import { useState } from 'react';
 import { Map, ArrowUpRight } from 'lucide-react';
 import { CreaturePalette, type CreatureEntry } from './CreaturePalette';
@@ -40,7 +41,7 @@ export function SideLibrary({
               className="map-template"
               draggable
               onDragStart={(event) => {
-                event.dataTransfer.setData('application/x-przystan-creature', JSON.stringify(e));
+                startCreatureDrag(event.dataTransfer, e);
                 event.dataTransfer.effectAllowed = 'copy';
               }}
               onClick={() => applyMap(e)}

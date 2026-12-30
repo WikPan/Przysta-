@@ -9,7 +9,7 @@ import {
   restoreBackup,
   writeBackup,
 } from './backups';
-import { app, BrowserWindow, dialog, ipcMain, shell, session, nativeImage } from 'electron';
+import { screen, app, BrowserWindow, dialog, ipcMain, shell, session, nativeImage } from 'electron';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -71,6 +71,14 @@ function safeWindow(url: string, local: boolean, title: string, partition?: stri
       ...(partition ? { partition } : {}),
     },
   });
+  if (new URL(url).searchParams.has('pair') && home && !home.isDestroyed()) {
+    const current = screen.getDisplayMatching(home.getBounds());
+    const other = screen.getAllDisplays().find((d) => d.id !== current.id);
+    if (other && !test) {
+      win.setBounds(other.workArea);
+      win.maximize();
+    }
+  }
   windows.add(win);
   const contentsId = win.webContents.id;
   if (local) trusted.add(contentsId);
@@ -434,7 +442,7 @@ async function dispatch(command: string, args: unknown[]) {
       filters: [{ name: 'Kopia kampanii Przystani', extensions: ['json'] }],
     });
     if (result.canceled || !result.filePath) return false;
-    await assertExportDestination(store,result.filePath);
+    await assertExportDestination(store, result.filePath);
     await withCampaign(id, async (server) => {
       const dm = server.engine.state.identities.find((p) => p.role === 'dm')!;
       await server.engine.characterCommand(dm, randomUUID(), () => {});
