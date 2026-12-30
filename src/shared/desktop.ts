@@ -26,7 +26,13 @@ export type DesktopState = {
   characters: { id: string; name: string; className: string; level: number }[];
 };
 export type DesktopBackup = { id: string; createdAt: string; bytes: number };
+export type UpdateStatus = {
+  phase: 'checking' | 'available' | 'offline' | 'current' | 'downloading' | 'ready' | 'failed';
+  version?: string;
+  percent?: number;
+};
 export type DesktopBridge = {
+  update: (action: 'status' | 'check' | 'download' | 'show') => Promise<UpdateStatus>;
   backups: (id: string) => Promise<DesktopBackup[]>;
   backup: (id: string) => Promise<DesktopBackup[]>;
   exportBackup: (id: string) => Promise<boolean>;

@@ -3,6 +3,7 @@ import type { DesktopBridge } from '../shared/desktop';
 const invoke = (command: string, ...args: unknown[]) =>
   ipcRenderer.invoke('desktop:command', command, ...args);
 const api: DesktopBridge = {
+  update: (action) => invoke('update', action),
   backups: (id) => invoke('backup:list', id),
   backup: (id) => invoke('backup:create', id),
   exportBackup: (id) => invoke('backup:export', id),

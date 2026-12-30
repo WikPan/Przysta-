@@ -1,3 +1,4 @@
+import {UpdatePanel} from './UpdatePanel';
 import {Media} from './Media';
 import { CampaignBackups, ImportCampaignBackup } from './CampaignBackups';
 import { useEffect, useState } from 'react';
@@ -166,6 +167,7 @@ export function DesktopHome() {
           ))}
         </nav>
         <div className="desktop-sidebar-bottom">
+          <UpdatePanel/>
           <p>
             <span className="desktop-dot" />
             Zapis na Twoim komputerze

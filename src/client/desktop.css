@@ -800,3 +800,23 @@
   min-width: 170px;
   font-size: 12px;
 }
+
+.desktop-sidebar {
+  overflow-y: auto;
+}
+.desktop-update {
+  line-height: 1.55;
+  color: #aabace;
+  border-bottom: 1px solid #ffffff16;
+  margin-bottom: 12px;
+}
+.desktop-update progress {
+  display: block;
+  width: 100%;
+  margin-top: 7px;
+  accent-color: #79d6bb;
+}
+.desktop-sidebar-bottom .desktop-update button {
+  color: #92ddca;
+  font-weight: 600;
+}

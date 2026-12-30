@@ -17,15 +17,15 @@ async function exists(filename) {
     return false;
   }
 }
-async function launch() {
-  const directory = await mkdtemp(path.resolve('.test-data', 'portable-smoke-'));
+async function launch(binary = executable, expected = version, reuse) {
+  const directory = reuse ?? (await mkdtemp(path.resolve('.test-data', 'portable-smoke-')));
   const probe = createServer();
   await new Promise((r) => probe.listen(0, '127.0.0.1', r));
   const port = probe.address().port;
   await new Promise((r) => probe.close(r));
   const env = { ...process.env, PRZYSTAN_DESKTOP_TEST: '1', PRZYSTAN_DATA_DIR: directory };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(executable, ['--przystan-test-profile', `--remote-debugging-port=${port}`], {
+  const child = spawn(binary, ['--przystan-test-profile', `--remote-debugging-port=${port}`], {
     env,
     windowsHide: true,
     stdio: 'ignore',
@@ -67,7 +67,7 @@ async function launch() {
   });
   run.state = await run.page.evaluate(() => window.przystanDesktop.state());
   expect(path.resolve(run.state.dataDirectory)).toBe(path.join(directory, 'tables'));
-  expect(run.state.version).toBe(version);
+  expect(run.state.version).toBe(expected);
   expect(run.state.processId).toBeGreaterThan(0);
   expect(run.state.runtimeDirectory).toBeTruthy();
   run.archive = path.join(run.state.runtimeDirectory, 'resources', 'app.asar');
@@ -124,7 +124,8 @@ async function checkDiagnostics() {
 }
 
 try {
-  if (process.argv.includes('--diagnostics')) await checkDiagnostics();
+  if (process.argv.includes('--upgrade')) await checkUpgrade();
+  else if (process.argv.includes('--diagnostics')) await checkDiagnostics();
   else await checkLibrary();
 } finally {
   await cleanup();
@@ -340,4 +341,54 @@ async function cleanup() {
         await run.browser?.close().catch(() => {});
       }
     }
+}
+
+async function checkUpgrade() {
+  const old = await launch(path.resolve('release/Przystan-0.12.0-VPN.exe'), '0.12.0');
+  await old.page.evaluate(() => window.przystanDesktop.library('manager'));
+  await expect
+    .poll(() => old.context.pages().some((p) => p.url().includes('view=manager')), {
+      timeout: 30000,
+    })
+    .toBe(true);
+  const manager = old.context.pages().find((p) => p.url().includes('view=manager'));
+  await manager
+    .getByRole('button', { name: 'Utwórz postać', exact: true })
+    .click({ timeout: 30000 });
+  const builder = manager.getByRole('dialog', { name: 'Kreator postaci', exact: true });
+  await builder.getByLabel('Imię w kreatorze').fill('Nora');
+  await builder.getByRole('button', { name: /Wybory i cechy/ }).click();
+  await builder.getByLabel('Prowadź przez zaklęcia, ASI i expertise').uncheck();
+  await builder.getByRole('button', { name: /Podsumowanie/ }).click();
+  await builder.getByRole('button', { name: 'Utwórz postać', exact: true }).click();
+  await expect(builder).toBeHidden({ timeout: 15000 });
+  await old.page.evaluate(() => window.przystanDesktop.back(true));
+  const id = await old.page.evaluate(() =>
+    window.przystanDesktop.create('Kampania sprzed aktualizacji'),
+  );
+  const before = await old.page.evaluate(() => window.przystanDesktop.state());
+  expect(before.characters.some((c) => c.name.includes('Nora'))).toBe(true);
+  await stop(old);
+  console.log('0.12.0 · saved Nora and campaign');
+  const next = await launch(executable, version, old.directory);
+  expect(next.state.profileId).toBe(before.profileId);
+  expect(next.state.characters).toEqual(before.characters);
+  expect(next.state.campaigns.some((c) => c.id === id)).toBe(true);
+  await next.page.getByRole('button', { name: 'Sprawdź ponownie' }).click({ timeout: 10000 });
+  await expect(next.page.getByRole('region', { name: 'Aktualizacje' })).toContainText(
+    'Wersja aktualna',
+    { timeout: 20000 },
+  );
+  await next.page.evaluate((id) => window.przystanDesktop.open(id), id);
+  await expect
+    .poll(() => next.context.pages().some((p) => p !== next.page && p.url().startsWith('http')), {
+      timeout: 20000,
+    })
+    .toBe(true);
+  const table = next.context.pages().find((p) => p !== next.page && p.url().startsWith('http'));
+  await expect(table.getByTestId('connection-status')).toContainText('Stół połączony', {
+    timeout: 20000,
+  });
+  await stop(next);
+  console.log('Upgrade verified · same profile, Nora, playable campaign, GitHub check');
 }

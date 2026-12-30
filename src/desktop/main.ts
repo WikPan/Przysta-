@@ -1,3 +1,4 @@
+import { Updater } from './updates';
 import { PersonalAutosave } from './autosave';
 import {
   assertExportDestination,
@@ -25,6 +26,7 @@ type Server = Awaited<ReturnType<typeof createApp>>;
 const root = path.resolve(__dirname, '../..');
 const profile = desktopProfile(app.getPath('appData'), process.argv, process.env);
 const test = profile.test;
+const updater = new Updater(app.getVersion(), app.getPath('downloads'));
 app.setPath('userData', profile.directory);
 app.setName('Przystan');
 let backend: Backend,
@@ -591,10 +593,21 @@ if (!test && !app.requestSingleInstanceLock()) {
         if (quitting) throw Error('Aplikacja zapisuje dane i kończy pracę.');
         if (!trusted.has(event.sender.id) || event.senderFrame !== event.sender.mainFrame)
           throw Error('To okno nie ma dostępu do plików aplikacji.');
+        if (command === 'update') {
+          if (event.sender !== home?.webContents) throw Error('Tylko w oknie startowym.');
+          const [action] = args;
+          if (action === 'check') return updater.start();
+          if (action === 'download') return updater.start(true);
+          const file = updater.reveal();
+          if (action === 'show' && file) shell.showItemInFolder(file);
+          return updater.state;
+        }
         const result = serial.then(() => dispatch(command, args));
         serial = result.catch(() => {});
         return result;
       });
+      if (!test) updater.start();
+      else updater.state = { phase: 'offline' };
       home = safeWindow(
         `${libraryOrigin}/?desktop=home`,
         true,
@@ -645,7 +658,7 @@ if (!test && !app.requestSingleInstanceLock()) {
     if (quitting) return;
     event.preventDefault();
     quitting = true;
-    void serial
+    void Promise.allSettled([serial, updater.close()])
       .catch(() => {})
       .then(async () => {
         for (const key of guests.keys()) await leaveGuest(key);
