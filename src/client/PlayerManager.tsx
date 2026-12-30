@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import type { TableAccess } from '../shared/diagnostics';
+import { useState, useEffect, type FormEvent } from 'react';
 import { Copy, Plus, UserRound, Link, ShieldOff, Pencil, Check } from 'lucide-react';
 import type { Session } from './useSession';
 import type { PlayerCommand } from '../shared/players';
@@ -11,7 +12,72 @@ export function PlayerManager({
   session: Session;
   notify: (message: string) => void;
 }) {
-  const [address, setAddress] = useState(session.addresses[0] ?? location.hostname);
+  const [manual, setAddress] = useState<string | null>(null);
+  const [access, setAccess] = useState<TableAccess>();
+  const [saving, setSaving] = useState(false);
+  const [refresh, scan] = useState(0);
+  const [revealed, reveal] = useState('');
+  const [networkError, setNetworkError] = useState('');
+  useEffect(() => {
+    if (saving) return;
+    let active = true;
+    async function read() {
+      try {
+        const data = await session.request<TableAccess>('session:access', {});
+        if (active) {
+          setAccess(data);
+          setNetworkError('');
+        }
+      } catch (e) {
+        if (active) {
+          setAccess(undefined);
+          setNetworkError((e as Error).message);
+        }
+      }
+    }
+    void read();
+    const timer = setInterval(read, 4000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [refresh, session.request, saving]);
+  async function change(selected: string | null) {
+    if (
+      selected === null &&
+      !window.confirm(
+        'Otworzyć stół również poza VPN? Gracze z ważnym linkiem będą mogli łączyć się także przez LAN.',
+      )
+    )
+      return;
+    setSaving(true);
+    reveal('');
+    setAddress(null);
+    try {
+      setAccess(await session.request<TableAccess>('session:access', { selected }));
+      setNetworkError('');
+    } catch (e) {
+      setAccess(undefined);
+      notify((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  const hosts = access?.hosts ?? [];
+  const restricted = access != null && access.selected !== null;
+  const vpn = access?.choices.find((h) => h.ip === access.selected);
+  const preferred = hosts.find((h) => h.kind !== 'Inny');
+  const address = restricted
+    ? (vpn?.ip ?? '')
+    : (manual ??
+      preferred?.ip ??
+      (!hosts.length ? session.addresses[0] : undefined) ??
+      location.hostname);
+  const kind = hosts.find((h) => h.ip === address)?.kind;
+  const valid =
+    address === 'localhost' ||
+    (/^\d{1,3}(\.\d{1,3}){3}$/.test(address) &&
+      address.split('.').every((p) => Number(p) <= 255 && String(Number(p)) === p));
   const [name, setName] = useState('');
   const [editing, setEditing] = useState('');
   const [editedName, setEditedName] = useState('');
@@ -31,6 +97,7 @@ export function PlayerManager({
     }
   }
   function invitation(credential: string) {
+    if (!access || saving || !valid || !credential) return '';
     try {
       const url = new URL(location.origin);
       url.hostname = address || location.hostname;
@@ -63,6 +130,72 @@ export function PlayerManager({
   }
   return (
     <div className="player-management">
+      <div className="vpn-policy">
+        <label>
+          <input
+            type="checkbox"
+            checked={restricted}
+            disabled={!access || saving}
+            onChange={(e) => void change(e.target.checked ? (access?.choices[0]?.ip ?? '') : null)}
+          />{' '}
+          Tylko przez VPN
+        </label>
+        <small>
+          {networkError ||
+            (!access
+              ? 'Sprawdzam dostęp…'
+              : restricted
+                ? vpn
+                  ? 'Połączenia z innych adresów stołu są blokowane. MG zachowuje dostęp lokalny.'
+                  : 'Tylko ten komputer. Uruchom VPN i wybierz jego adres. LAN pozostaje zablokowany.'
+                : 'Stół przyjmuje również połączenia LAN. Włączenie ograniczenia rozłączy graczy spoza wybranego VPN.')}
+        </small>
+        {restricted && !!access?.choices.length && (
+          <select
+            aria-label="Sieć VPN stołu"
+            className="text-field"
+            disabled={saving}
+            value={vpn?.ip ?? ''}
+            onChange={(e) => void change(e.target.value)}
+          >
+            <option value="" disabled>
+              Wybierz sieć VPN
+            </option>
+            {access.choices.map((h) => (
+              <option key={h.ip} value={h.ip}>
+                {h.kind} · {h.ip}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <div className="network-address">
+        <div>
+          <small>{restricted ? 'VPN' : (kind ?? 'Adres ręczny')} · adres stołu</small>
+          <strong>
+            {valid
+              ? address + ':' + (location.port || (location.protocol === 'https:' ? '443' : '80'))
+              : restricted
+                ? 'Brak połączenia VPN'
+                : 'Wpisz adres IPv4'}
+          </strong>
+        </div>
+        <button
+          className="button secondary"
+          onClick={() => {
+            setAddress(null);
+            scan((n) => n + 1);
+          }}
+        >
+          Odśwież adres
+        </button>
+        <small>
+          {kind === 'Tailscale'
+            ? 'Wykryto interfejs Tailscale. Gracz musi mieć dostęp do tego komputera przez VPN.'
+            : 'Sprawdź adres przed skopiowaniem. Po włączeniu VPN odśwież listę.'}{' '}
+          Link daje dostęp do postaci. Wyślij go prywatnie.
+        </small>
+      </div>
       <form className="player-add" onSubmit={(event) => void add(event)}>
         <label>
           Nazwa nowego gracza
@@ -79,25 +212,29 @@ export function PlayerManager({
           <Plus size={16} /> Dodaj gracza
         </button>
       </form>
-      <label className="field-label" htmlFor="host-address">
-        Adres komputera gospodarza
-      </label>
-      <input
-        id="host-address"
-        className="text-field"
-        value={address}
-        onChange={(e) => setAddress(e.target.value.trim())}
-        list="host-addresses"
-      />
-      <datalist id="host-addresses">
-        {session.addresses.map((item) => (
-          <option key={item} value={item} />
-        ))}
-      </datalist>
-      <p className="field-note">
-        W LAN lub VPN wybierz adres gospodarza w tej sieci. „localhost” działa tylko na tym
-        komputerze. Każdy gracz otrzymuje własny link.
-      </p>
+      {!restricted && access && (
+        <>
+          <label className="field-label" htmlFor="host-address">
+            Adres komputera gospodarza
+          </label>
+          <input
+            id="host-address"
+            className="text-field"
+            value={address}
+            onChange={(e) => setAddress(e.target.value.trim())}
+            list="host-addresses"
+          />
+          <datalist id="host-addresses">
+            {(hosts.length ? hosts.map((h) => h.ip) : session.addresses).map((item) => (
+              <option key={item} value={item} label={hosts.find((h) => h.ip === item)?.kind} />
+            ))}
+          </datalist>
+          <p className="field-note">
+            W LAN lub VPN wybierz adres gospodarza w tej sieci. „localhost” działa tylko na tym
+            komputerze. Każdy gracz otrzymuje własny link.
+          </p>
+        </>
+      )}
       {!snapshot.invites?.length && (
         <p className="player-empty">Dodaj pierwszą osobę, aby utworzyć jej zaproszenie.</p>
       )}
@@ -185,12 +322,37 @@ export function PlayerManager({
                 </form>
               )}
               {!invite.disabled && (
-                <input
-                  readOnly
-                  aria-label={`Zaproszenie ${invite.name}`}
-                  value={url}
-                  onFocus={(e) => e.target.select()}
-                />
+                <>
+                  <input
+                    type={revealed === invite.id ? 'text' : 'password'}
+                    autoComplete="off"
+                    readOnly
+                    aria-label={`Zaproszenie ${invite.name}`}
+                    value={url}
+                    onFocus={(e) => e.target.select()}
+                  />
+                  <button
+                    className="button secondary"
+                    type="button"
+                    onClick={() => reveal(revealed === invite.id ? '' : invite.id)}
+                  >
+                    {revealed === invite.id ? 'Ukryj link' : 'Pokaż link'}
+                  </button>
+                </>
+              )}
+              {!invite.disabled && typeof navigator.share === 'function' && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={!url}
+                  onClick={() =>
+                    void navigator.share({ title: 'Zaproszenie do Przystani', url }).catch((e) => {
+                      if (e.name !== 'AbortError') notify('Użyj przycisku Kopiuj link.');
+                    })
+                  }
+                >
+                  Udostępnij prywatnie
+                </button>
               )}
               <div className="player-access-actions">
                 {!invite.disabled && (

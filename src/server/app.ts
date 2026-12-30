@@ -20,10 +20,12 @@ import { Server, type Socket } from 'socket.io';
 import { difference, signatures, type Basis } from './snapshot-stream.js';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
+import { imageName, readImage, saveImage } from './media.js';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { networkInterfaces } from 'node:os';
+import { tableAccess, localHost } from './table-access.js';
+import { Monitor, interfaces } from './diagnostics.js';
 import {
   authSchema,
   beginSchema,
@@ -74,16 +76,45 @@ export async function createApp(options: {
   logger?: boolean;
   name?: string;
   personalLibrary?: boolean;
+  networkScan?: typeof interfaces;
 }) {
   const root = options.root ?? process.cwd();
   const storage = await openStorage(options.directory);
-  const engine = new CampaignEngine(storage.state, storage.persist);
-  const app = Fastify({ logger: options.logger ?? false, bodyLimit: 12 * 1024 * 1024 });
+  const monitor = new Monitor();
+  const engine = new CampaignEngine(storage.state, storage.persist, undefined, (k, v) =>
+    monitor.record(k, v),
+  );
+  const app = Fastify({
+    logger: options.logger ?? false,
+    logController: new Fastify.LogController({ disableRequestLogging: true }),
+    bodyLimit: 12 * 1024 * 1024,
+  });
+  app.addHook('onRequest', async (_req, reply) => {
+    reply
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Referrer-Policy', 'no-referrer')
+      .header('X-Frame-Options', 'DENY')
+      .header(
+        'Content-Security-Policy',
+        "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; img-src 'self' data: blob:",
+      )
+      .header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  });
   const io = new Server(app.server, {
+    allowRequest(req, callback) {
+      const origin = req.headers.origin;
+      callback(
+        null,
+        !origin ||
+          origin === 'http://' + req.headers.host ||
+          origin === 'https://' + req.headers.host,
+      );
+    },
     maxHttpBufferSize: 4 * 1024 * 1024,
     pingInterval: 5000,
     pingTimeout: 5000,
   });
+  const access = tableAccess(app.server, options.directory, options.networkScan);
   const uploadDirectory = path.join(options.directory, 'maps');
   await mkdir(uploadDirectory, { recursive: true });
   const visibleToken = (
@@ -293,6 +324,7 @@ export async function createApp(options: {
     socket.emit('session:snapshot', view, current.seq);
   };
   const broadcast = () => {
+    const started = performance.now();
     const seats = new Map<string, { person: Identity; sockets: Socket[] }>();
     for (const socket of [...io.sockets.sockets.values()]) {
       const current = engine.identity(socket.data.identity.credential);
@@ -326,6 +358,7 @@ export async function createApp(options: {
         else io.to(ids).emit('session:snapshot', view);
       }
     }
+    monitor.record('broadcast', performance.now() - started);
   };
   const canSee = (person: Identity, tokenId: string) =>
     engine.state.scene.tokens.some((token) => token.id === tokenId && visibleToken(person, token));
@@ -345,7 +378,7 @@ export async function createApp(options: {
   app.get('/api/local-session', async (request, reply) => {
     const address = request.raw.socket.remoteAddress;
     const local = address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
-    const host = request.headers.host?.split(':')[0];
+    const host = request.headers.host ?? '';
     let localOrigin = true;
     try {
       if (request.headers.origin)
@@ -355,35 +388,75 @@ export async function createApp(options: {
     } catch {
       localOrigin = false;
     }
-    if (!local || !localOrigin || !['localhost', '127.0.0.1', '['].includes(host ?? ''))
+    if (
+      !local ||
+      !localOrigin ||
+      !/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) ||
+      request.headers['sec-fetch-site'] === 'cross-site'
+    )
       return reply.code(403).send({ error: 'Dołącz przez zaproszenie od prowadzącego.' });
     reply.header('Cache-Control', 'no-store');
     return {
       credential: engine.state.identities.find((person) => person.role === 'dm')!.credential,
-      addresses: Object.values(networkInterfaces())
-        .flat()
-        .filter((item) => item && item.family === 'IPv4' && !item.internal)
-        .map((item) => item!.address),
+      addresses: interfaces().map((item) => item.ip),
     };
   });
 
-  await app.register(fastifyStatic, {
-    root: uploadDirectory,
-    prefix: '/assets/maps/',
-    decorateReply: false,
-  });
   const clientDirectory = path.join(root, 'dist', 'client');
   const portraitDirectory = path.join(options.directory, 'portraits');
   await mkdir(portraitDirectory, { recursive: true });
-  await app.register(fastifyStatic, {
-    root: portraitDirectory,
-    prefix: '/assets/portraits/',
-    decorateReply: false,
+  const pendingPortraits = new Map<string, Set<string>>();
+  const uploadQuota = new Map<string, number[]>();
+  const ownedPortrait = (id: string, url: string) =>
+    pendingPortraits.get(id)?.has(url.slice('/assets/portraits/'.length)) ||
+    engine.state.characters.some((c) => c.ownerId === id && c.portrait === url);
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.method !== 'POST') return;
+    const route = req.routeOptions.url;
+    if (route !== '/api/map' && route !== '/api/portrait') return;
+    const actor = engine.identity(req.headers.authorization?.replace(/^Bearer /, '') ?? '');
+    if (!actor || (route === '/api/map' && actor.role !== 'dm'))
+      return reply.code(403).send({ error: 'Brak dostępu do przesyłania plików.' });
+    const now = Date.now(),
+      recent = (uploadQuota.get(actor.id) ?? []).filter((t) => t > now - 60000);
+    if (recent.length >= 20)
+      return reply.code(429).send({ error: 'Limit wysyłania obrazów. Odczekaj minutę.' });
+    uploadQuota.set(actor.id, [...recent, now]);
   });
-  app.post('/api/portrait', async (request, reply) => {
+  for (const kind of ['maps', 'portraits'] as const) {
+    app.get<{ Params: { file: string } }>('/assets/' + kind + '/:file', async (req, reply) => {
+      reply
+        .header('Cache-Control', 'private, no-store')
+        .header('Cross-Origin-Resource-Policy', 'same-origin');
+      const p = engine.identity(req.headers.authorization?.replace(/^Bearer /, '') ?? '');
+      if (!p) return reply.code(403).send({ error: 'Wymagany dostęp do stołu.' });
+      const { file } = req.params;
+      const url = '/assets/' + kind + '/' + file;
+      if (!imageName.test(file)) return reply.code(404).send();
+      if (p.role !== 'dm') {
+        const allowed =
+          kind === 'maps'
+            ? engine.state.scene.mapUrl === url ||
+              engine.state.compendium.some(
+                (e) => e.kind === 'map' && e.shared && e.data.mapUrl === url,
+              )
+            : ownedPortrait(p.id, url) ||
+              engine.state.scene.tokens.some((t) => t.portrait === url && visibleToken(p, t));
+        if (!allowed) return reply.code(404).send();
+      }
+      try {
+        return reply
+          .type('image/png')
+          .send(await readImage(kind === 'maps' ? uploadDirectory : portraitDirectory, file));
+      } catch {
+        return reply.code(404).send();
+      }
+    });
+  }
+  app.post('/api/portrait', { bodyLimit: 360000 }, async (request, reply) => {
     const credential = request.headers.authorization?.replace(/^Bearer /, '');
-    if (!credential || !engine.identity(credential))
-      return reply.code(403).send({ error: 'Najpierw dołącz do stołu.' });
+    const uploader = credential && engine.identity(credential);
+    if (!uploader) return reply.code(403).send({ error: 'Najpierw dołącz do stołu.' });
     const parsed = z
       .object({
         data: z
@@ -405,7 +478,15 @@ export async function createApp(options: {
     )
       return reply.code(400).send({ error: 'Portret powinien mieć do 512 px na bok.' });
     const filename = createHash('sha256').update(buffer).digest('hex') + '.png';
-    await writeFile(path.join(portraitDirectory, filename), buffer);
+    try {
+      await saveImage(portraitDirectory, filename, buffer);
+    } catch {
+      return reply.code(500).send({ error: 'Nie udało się zapisać obrazu.' });
+    }
+    const pending = pendingPortraits.get(uploader.id) ?? new Set<string>();
+    pending.add(filename);
+    if (pending.size > 32) pending.delete(pending.values().next().value!);
+    pendingPortraits.set(uploader.id, pending);
     return { url: `/assets/portraits/${filename}` };
   });
   if (existsSync(clientDirectory)) {
@@ -448,7 +529,7 @@ export async function createApp(options: {
     }
     const filename = `${createHash('sha256').update(buffer).digest('hex')}.png`;
     try {
-      await writeFile(path.join(uploadDirectory, filename), buffer);
+      await saveImage(uploadDirectory, filename, buffer);
       if (parsed.data.archive) {
         await engine.characterCommand(person, randomUUID(), (state) =>
           state.compendium.push({
@@ -506,11 +587,13 @@ export async function createApp(options: {
 
   io.on('connection', (socket) => {
     const person: Identity = socket.data.identity;
+    const pingResult = monitor.attach(socket, person.id);
     const probe = () => {
       const cursor = bases.get(socket);
       if (cursor) socket.emit('session:cursor', cursor.seq);
       const started = performance.now();
       socket.timeout(3000).emit('session:probe', (error: Error | null) => {
+        pingResult(error ? null : Math.round(performance.now() - started));
         if (error || !socket.connected) return;
         socket.data.latencyMs = Math.max(0, Math.round(performance.now() - started));
         publishPresence();
@@ -543,6 +626,16 @@ export async function createApp(options: {
           Object.assign(person, current);
           rate(label, limit);
           const input = schema.parse(raw);
+          if (
+            person.role !== 'dm' &&
+            ['personal:submit', 'character:manage', 'character:save'].includes(label)
+          ) {
+            const card = input as { portrait?: string; character?: { portrait?: string } };
+            for (const url of [card.portrait, card.character?.portrait]) {
+              if (url?.startsWith('/assets/portraits/') && !ownedPortrait(person.id, url))
+                throw new RuleError('Prześlij własny portret przed przypisaniem go do karty.');
+            }
+          }
           const result = await operation(input);
           if (changed) broadcast();
           if (typeof acknowledge === 'function') acknowledge({ ok: true, data: result });
@@ -918,6 +1011,46 @@ export async function createApp(options: {
       true,
       4,
     );
+    handle(
+      'session:diagnostics',
+      z.object({}),
+      () => {
+        if (person.role !== 'dm') throw new RuleError('Tylko MG ma dostęp do diagnostyki.');
+        return monitor.read(engine.state.identities);
+      },
+      false,
+      3,
+    );
+    handle(
+      'session:access',
+      z.object({ selected: z.string().max(15).nullable().optional() }).strict(),
+      ({ selected }) => {
+        if (person.role !== 'dm' || !localHost(socket.request.socket))
+          throw new RuleError('Ustawienia sieci zmienia tylko MG na komputerze gospodarza.');
+        if (selected === undefined) return access.status();
+        try {
+          const result = access.change(selected);
+          if (result) return result;
+        } catch {
+          throw new RuleError(
+            'Nie udało się zapisać ustawienia sieci. Sprawdź dostęp do katalogu stołu.',
+          );
+        }
+        throw new RuleError('Wybrany adres VPN nie jest już dostępny.');
+      },
+      false,
+      4,
+    );
+    handle(
+      'session:addresses',
+      z.object({}),
+      () => {
+        if (person.role !== 'dm') throw new RuleError('Adresy dostępne tylko dla MG.');
+        return interfaces();
+      },
+      false,
+      3,
+    );
     handle('session:ping', z.object({}), () => Date.now());
     handle('session:resync', z.object({}), () => full(socket, person), false, 5);
     full(socket, person);
@@ -932,6 +1065,7 @@ export async function createApp(options: {
   const sweeper = setInterval(() => clearPreviews(engine.expireLocks()), 1000);
   sweeper.unref();
   const close = async () => {
+    access.close();
     clearInterval(sweeper);
     clearTimeout(presenceTimer);
     await new Promise<void>((resolve) => io.close(() => resolve()));

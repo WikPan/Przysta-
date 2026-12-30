@@ -1,3 +1,4 @@
+import {Media} from './Media';
 import { startCreatureDrag } from './companion';
 import { useState } from 'react';
 import { Map, ArrowUpRight } from 'lucide-react';
@@ -47,7 +48,7 @@ export function SideLibrary({
               onClick={() => applyMap(e)}
             >
               {typeof e.data.mapUrl === 'string' ? (
-                <img src={e.data.mapUrl} alt="" />
+                <Media src={e.data.mapUrl} alt="" />
               ) : (
                 <Map size={24} />
               )}

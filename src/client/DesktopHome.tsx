@@ -1,3 +1,4 @@
+import {Media} from './Media';
 import { CampaignBackups, ImportCampaignBackup } from './CampaignBackups';
 import { useEffect, useState } from 'react';
 import {
@@ -438,7 +439,7 @@ export function DesktopHome() {
             <div className="desktop-token-grid">
               {state?.tokens.map((t) => (
                 <article key={t.id}>
-                  <img src={t.url} alt={t.name} />
+                  <Media token={t.id} src={t.url} alt={t.name} />
                   <h3>{t.name}</h3>
                   <small>Dostępny w wyborze portretu / tokena</small>
                 </article>

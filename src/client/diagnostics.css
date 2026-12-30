@@ -1,0 +1,136 @@
+.modal:has(.network-report) {
+  width: min(1060px, 96vw);
+  padding: 26px;
+}
+.network-report {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: #dce4ef;
+}
+.network-report header,
+.network-report span,
+.network-address {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.network-report header,
+.network-address {
+  justify-content: space-between;
+  margin: 16px 0;
+}
+.network-report header span,
+.network-report .quick {
+  color: #7ee2cd;
+}
+.network-report .slow {
+  color: #ffbd83;
+}
+.network-clocks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 10px;
+}
+.network-clocks article,
+.network-scroll,
+.network-address {
+  background: #121923;
+  border: 1px solid #344155;
+  border-radius: 10px;
+}
+.network-clocks article,
+.network-address {
+  padding: 14px;
+}
+.network-clocks span {
+  color: #a7c3ef;
+}
+.network-clocks strong {
+  display: block;
+  font-size: 23px;
+  margin: 9px 0 6px;
+}
+.network-report small,
+.network-report p,
+.network-address small {
+  display: block;
+  color: #aab8ca;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.network-report p {
+  margin: 12px 0;
+}
+.network-scroll {
+  overflow: auto;
+  max-height: 42vh;
+}
+.network-scroll table {
+  border-collapse: collapse;
+  min-width: 800px;
+  width: 100%;
+  font-size: 12px;
+}
+.network-scroll :is(td, th) {
+  padding: 11px 9px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid #2a3444;
+}
+.network-scroll th:first-child {
+  text-align: left;
+}
+.network-scroll thead th {
+  background: #202b3c;
+  color: #c1cde0;
+  position: sticky;
+  top: 0;
+}
+.network-scroll i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  background: #748092;
+  border-radius: 50%;
+  margin-right: 7px;
+}
+.network-scroll i.connected {
+  background: #67d7b8;
+}
+.network-address strong {
+  font: 600 16px monospace;
+  color: #8ce4cf;
+}
+.network-address button {
+  min-height: 32px;
+}
+
+.vpn-policy {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid #465466;
+  background: #1a222e;
+  border-radius: 9px;
+  margin-bottom: 12px;
+}
+.vpn-policy label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 650;
+  color: #edf4ff;
+}
+.vpn-policy input {
+  accent-color: #66d7bf;
+  width: 17px;
+  height: 17px;
+}
+.vpn-policy small {
+  line-height: 1.55;
+  color: #b9c9dd;
+}
+.vpn-policy:has(:checked) {
+  border-color: #40897e;
+}

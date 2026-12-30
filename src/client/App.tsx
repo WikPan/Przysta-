@@ -1,3 +1,5 @@
+import { DiagnosticsPanel } from './DiagnosticsPanel';
+import { Activity as NetworkPulse } from 'lucide-react';
 import { listenToPanel, sendToMap, openPanel, droppedId } from './companion';
 import { creatureCatalog } from '../shared/creature-catalog';
 import { MonitorUp } from 'lucide-react';
@@ -71,7 +73,7 @@ import type { PlacementSignal, TargetClick } from './CastComposer';
 import { TurnRibbon } from './CombatPanel';
 import { AreaLegend } from './CombatPanel';
 
-type Dialog = 'invite' | 'map' | 'help' | 'combat' | null;
+type Dialog = 'diagnostics' | 'invite' | 'map' | 'help' | 'combat' | null;
 const modeLabels = { normal: 'Normalnie', advantage: 'Advantage', disadvantage: 'Disadvantage' };
 
 function Brand({ small = false }: { small?: boolean }) {
@@ -908,6 +910,17 @@ export function App() {
         </button>
         <SessionMonitor snapshot={session.snapshot} />
         {isDM && (
+          <button
+            type="button"
+            className="button secondary"
+            title="Diagnostyka stołu"
+            aria-label="Diagnostyka stołu"
+            onClick={() => setDialog('diagnostics')}
+          >
+            <NetworkPulse size={17} />
+          </button>
+        )}
+        {isDM && (
           <button className="button primary invite-button" onClick={() => setDialog('invite')}>
             <Plus size={16} /> Zaproś graczy
           </button>
@@ -1729,6 +1742,15 @@ export function App() {
           close={() => setTools(null)}
           initial={tools}
         />
+      )}
+      {dialog === 'diagnostics' && isDM && (
+        <Modal
+          title="Diagnostyka stołu"
+          subtitle="Połączenia i wydajność gospodarza · tylko dla MG"
+          close={closeDialog}
+        >
+          <DiagnosticsPanel session={session} />
+        </Modal>
       )}
       {dialog === 'invite' && isDM && (
         <Modal

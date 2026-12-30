@@ -1,3 +1,4 @@
+import {Media} from './Media';
 import { ItemSigil } from './ArcaneSigil';
 import { UserRound, Shield, Sword, Gem, Backpack } from 'lucide-react';
 import { carryingLoad } from '../shared/equipment';
@@ -102,7 +103,7 @@ export function EquipmentLayout({
       <div className="equipment-paperdoll overview-paperdoll">
         <div className="equipment-avatar">
           {c.portrait ? (
-            <img src={c.portrait} alt="Portret postaci" />
+            <Media src={c.portrait} alt="Portret postaci" />
           ) : (
             <UserRound size={100} strokeWidth={0.8} />
           )}

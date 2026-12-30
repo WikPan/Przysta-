@@ -1,3 +1,4 @@
+import {fetchMedia} from './Media';
 import { designFor, designDie } from '../shared/designs';
 import { applyBackgroundEquipment } from '../shared/background-equipment';
 import { installDevelopmentSpells } from '../shared/development-spells';
@@ -53,7 +54,7 @@ export async function downloadWorkshop(s: Snapshot) {
 }
 async function embedPortrait(c: Character) {
   if (!c.portrait?.startsWith('/assets/portraits/')) return c;
-  const response = await fetch(c.portrait);
+  const response = await fetchMedia(c.portrait);
   if (!response.ok) throw Error('Nie można pobrać portretu do eksportu.');
   const blob = await response.blob();
   const portrait = await new Promise<string>((resolve, reject) => {

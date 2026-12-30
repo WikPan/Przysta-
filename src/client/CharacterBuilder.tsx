@@ -1,3 +1,4 @@
+import {Media} from './Media';
 import { powerList } from '../shared/domain-powers';
 import { spellLists as domainList } from '../shared/spell-lists';
 import { languageChoices as domainLanguages } from '../shared/development';
@@ -910,7 +911,7 @@ export function CharacterBuilder({
             {step === 3 && (
               <div className="builder-review">
                 {portrait && (
-                  <img className="review-portrait" src={portrait} alt="Portret postaci" />
+                  <Media className="review-portrait" src={portrait} alt="Portret postaci" />
                 )}
                 <h3>{[name || 'Nowa postać', surname].filter(Boolean).join(' ')}</h3>
                 <p>

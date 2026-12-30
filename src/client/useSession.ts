@@ -49,6 +49,13 @@ export function useSession() {
         setStatus('joining');
         return;
       }
+      if (sessionStorage.getItem('przystan:invitation-invalid')) {
+        const problem = connectionProblem(Error('invitation'), location.origin);
+        setStatus('invalid');
+        setProblem(problem);
+        setError(problem.message);
+        return;
+      }
       try {
         const response = await fetch('/api/local-session');
         if (response.ok) {
@@ -91,7 +98,13 @@ export function useSession() {
       ready.current = true;
       setError('');
       setProblem(null);
+      sessionStorage.removeItem('przystan:invitation-invalid');
       sessionStorage.setItem('przystan:credential', credential);
+      const current = new URL(location.href);
+      if (current.searchParams.has('join')) {
+        current.searchParams.delete('join');
+        history.replaceState(null, '', current.pathname + current.search + current.hash);
+      }
       for (const [id] of previews.current)
         if (!next.scene.tokens.some((token) => token.id === id)) previews.current.delete(id);
     };
@@ -129,6 +142,7 @@ export function useSession() {
       const problem = connectionProblem(Error('revoked'), location.origin);
       setProblem(problem);
       setError(problem.message);
+      sessionStorage.setItem('przystan:invitation-invalid', '1');
       sessionStorage.removeItem('przystan:credential');
       connection.disconnect();
     });
@@ -150,6 +164,7 @@ export function useSession() {
       if (problem.terminal) {
         setStatus('invalid');
         setSnapshot(null);
+        sessionStorage.setItem('przystan:invitation-invalid', '1');
         sessionStorage.removeItem('przystan:credential');
         connection.disconnect();
       } else setStatus('offline');

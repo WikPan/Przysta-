@@ -1,5 +1,19 @@
 # Przystań · próba niestabilnego połączenia
 
+## Próba z panelem diagnostycznym MG
+
+Po każdej z 12 rund klient MG odpytuje serwer o pomiary. Test wymaga sześciu uczestników po dwa połączenia, odczytów pingu, transferu w obie strony i odnotowania utraty łączności każdego gracza. Sprawdza też odmowę dostępu do raportu z konta gracza. Adresy sieciowe są pobierane osobno przez panel zaproszeń.
+
+| Pomiar | Wynik |
+|---|---:|
+| Czas pełnej symulacji | 193 s |
+| Odzyskanie stanu w 10 oknach po 13 s przerwy | 3,964 s |
+| Polecenia graczy, mediana / P95 / maksimum | 312 / 559 / 623 ms |
+| Fragmenty z symulowaną utratą | 1330 z 46 123 |
+| P95 obliczeń / zapisu / rozsyłania na końcu walki | 11,1 / 16,0 / 46,0 ms |
+
+Ostatni wiersz obejmuje ostatnich 100 próbek każdego rodzaju z końca 12. rundy. Percentyli nie sumujemy. Polecenia graczy obejmują całą próbę. Ping w panelu jest czasem odpowiedzi na osobną sondę. Komputer wykonywał równolegle także inne testy i kompilację. Przy tej próbie korzystaliśmy z lokalnego pośrednika TCP, bez fizycznego VPN.
+
 ## Wyniki po poprawkach
 
 Walka trwała 196 sekund symulacji. Przeszło 12 rund, 288 tur, 36 czarów, 84 ataki, 17 osobnych powrotów graczy oraz wspólna awaria dziesięciu połączeń. Po restarcie MG serwer odtworzył stan aktywnej walki. Wznowienie zgłoszenia Haste z tym samym identyfikatorem nie zużyło drugiego slotu.

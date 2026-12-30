@@ -1,3 +1,4 @@
+import type { Diagnostics } from '../src/shared/diagnostics';
 import { vpnLink } from './vpn-link';
 import { receiveSnapshots } from '../src/shared/snapshot-stream';
 import { it, expect } from 'vitest';
@@ -323,6 +324,35 @@ it.runIf(rounds > 0)(
         turns++;
         if (round !== state().combat.round) {
           await check();
+          if (vpn) {
+            const stats: Ack<Diagnostics> = await clients
+              .get('dm')!
+              .timeout(3000)
+              .emitWithAck('session:diagnostics', {});
+            if (!stats.ok) throw Error(stats.error);
+            const { seats, timings } = stats.data;
+            expect(seats.filter((p) => p.online)).toHaveLength(6);
+            expect(
+              seats.every((p) => p.windows === 2 && p.rx > 0 && p.tx > 0 && p.ping !== null),
+            ).toBe(true);
+            expect(seats.filter((p) => p.id !== 'dm').every((p) => p.disconnects >= 1)).toBe(true);
+            expect(timings.save.count).toBeGreaterThan(0);
+            expect(timings.compute.count).toBeGreaterThan(0);
+            expect(JSON.stringify(stats.data)).not.toContain(demo.identities[0].credential);
+            const denied = await clients
+              .get('lin')!
+              .timeout(3000)
+              .emitWithAck('session:diagnostics', {});
+            expect(denied.ok).toBe(false);
+            console.log(
+              'DM metrics',
+              round,
+              seats.map((s) => s.ping),
+              timings.compute.p95,
+              timings.save.p95,
+              timings.broadcast.p95,
+            );
+          }
           console.log(
             'Round',
             round,

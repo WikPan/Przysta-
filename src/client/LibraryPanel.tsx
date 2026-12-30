@@ -1,3 +1,4 @@
+import {Media} from './Media';
 import { startCreatureDrag } from './companion';
 import { decompose, recipes } from '../shared/spell-links';
 import { SpellForge } from './SpellForge';
@@ -89,7 +90,7 @@ export function CharacterManager({
             <article key={c.id}>
               <span className="manager-avatar">
                 {c.portrait ? (
-                  <img src={c.portrait} alt="Portret postaci" />
+                  <Media src={c.portrait} alt="Portret postaci" />
                 ) : (
                   <UserRound size={25} />
                 )}
@@ -726,7 +727,7 @@ export function LibraryPanel({
                     </div>
                   )}
                   {current.kind === 'map' && (
-                    <img
+                    <Media
                       alt={current.name}
                       src={String(current.data.mapUrl)}
                       className="map-library-preview"

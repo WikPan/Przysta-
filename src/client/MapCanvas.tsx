@@ -1,3 +1,4 @@
+import {decodeMedia} from './Media';
 import { cutout } from '../shared/breaches';
 import { route } from '../shared/route';
 import { domainPower } from '../shared/domain-powers';
@@ -829,8 +830,7 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
         setLoading(true);
         const loadTexture = async () => {
           const image = new Image();
-          image.src = scene.mapUrl;
-          await image.decode();
+          await decodeMedia(image,scene.mapUrl);
           return Texture.from(image);
         };
         void loadTexture()
@@ -1130,9 +1130,7 @@ export const MapCanvas = forwardRef<MapHandle, Props>(function MapCanvas(props, 
           visual.portrait.visible = false;
           if (portraitUrl) {
             const img = new Image();
-            img.src = portraitUrl;
-            void img
-              .decode()
+            void decodeMedia(img,portraitUrl)
               .then(() => {
                 if (visuals.get(id) === visual && visual.portraitUrl === portraitUrl) {
                   visual.portrait.texture = Texture.from(img);

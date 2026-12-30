@@ -113,6 +113,7 @@ export class CampaignEngine {
     state: Campaign,
     private persist: (state: Campaign) => Promise<void>,
     private die = () => randomInt(1, 21),
+    private record?: (k: 'compute' | 'save' | 'queue', ms: number) => void,
   ) {
     this.state = state;
   }
@@ -217,11 +218,17 @@ export class CampaignEngine {
   }
 
   private transaction<T>(operation: (candidate: Campaign) => T) {
+    const queued = performance.now();
     const run = this.queue.then(async () => {
+      const started = performance.now();
+      this.record?.('queue', started - queued);
       const candidate = structuredClone(this.state);
       const result = operation(candidate);
       syncPersistentZones(candidate);
+      const saving = performance.now();
+      this.record?.('compute', saving - started);
       await this.persist(candidate);
+      this.record?.('save', performance.now() - saving);
       this.state = candidate;
       return result;
     });

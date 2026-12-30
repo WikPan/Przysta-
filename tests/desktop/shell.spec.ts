@@ -86,7 +86,9 @@ test('one window retains the table, builds a personal hero, transfers it with DM
   await home.getByRole('button', { name: 'Nowy stół', exact: true }).click();
   await home.getByLabel('Nazwa kampanii', { exact: true }).fill('Przygoda desktopowa');
   await home.getByRole('button', { name: 'Stwórz i otwórz stół', exact: true }).click();
-  let table = await view((p) => p.url().includes('join=') && !p.url().includes('view='));
+  let table = await view(
+    (p) => p.url().startsWith('http') && new URL(p.url()).origin !== new URL(home.url()).origin,
+  );
   await ready(table);
   await singleWindow();
   const tableUrl = new URL(table.url());
@@ -99,13 +101,13 @@ test('one window retains the table, builds a personal hero, transfers it with DM
   await home.getByLabel('Osobista postać do sesji').selectOption({ label: 'Nora · poziom 1' });
   await home.getByLabel('Zaproszenie do stołu', { exact: true }).fill(link);
   await home.getByRole('button', { name: 'Dołącz do stołu', exact: true }).click();
-  const guest = await view((p) => p.url() === link);
+  const guest = await view((p) => p !== table && p.url().startsWith(tableUrl.origin + '/'));
   await ready(guest);
   await singleWindow();
   expect(await guest.evaluate(() => typeof window.przystanDesktop)).toBe('undefined');
   expect(await guest.evaluate(() => typeof (window as any).require)).toBe('undefined');
   const dm = io(tableUrl.origin, {
-    auth: { credential: tableUrl.searchParams.get('join') },
+    auth: { credential: await table.evaluate(() => sessionStorage.getItem('przystan:credential')) },
     transports: ['websocket'],
   });
   try {
@@ -172,7 +174,9 @@ test('one window retains the table, builds a personal hero, transfers it with DM
   await backupsPanel
     .getByRole('button', { name: `Przywróć kopię ${records[0].id}`, exact: true })
     .click();
-  await expect(home.getByText('Przywrócono jako osobny stół. Oryginał zachowany.',{exact:true})).toBeVisible();
+  await expect(
+    home.getByText('Przywrócono jako osobny stół. Oryginał zachowany.', { exact: true }),
+  ).toBeVisible();
   const afterRestore = await home.evaluate(() => window.przystanDesktop!.state());
   expect(afterRestore.campaigns).toHaveLength(2);
   expect(afterRestore.campaigns.some((c) => c.name.includes('przywrócona'))).toBe(true);
@@ -220,7 +224,9 @@ test('a busy default port does not prevent opening a new table', async () => {
     await home.getByRole('button', { name: 'Nowy stół', exact: true }).click();
     await home.getByLabel('Nazwa kampanii', { exact: true }).fill('Wolny port');
     await home.getByRole('button', { name: 'Stwórz i otwórz stół', exact: true }).click();
-    const table = await view((p) => p.url().includes('join='));
+    const table = await view(
+      (p) => p.url().startsWith('http') && new URL(p.url()).origin !== new URL(home.url()).origin,
+    );
     await ready(table);
     expect(new URL(table.url()).port).not.toBe('3210');
   } finally {

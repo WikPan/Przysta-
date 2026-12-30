@@ -93,7 +93,43 @@ async function stop(run) {
   await run.browser.close().catch(() => {});
   expect(() => process.kill(run.state.processId, 0)).toThrow();
 }
+async function checkDiagnostics() {
+  const run = await launch();
+  const home = run.page;
+  await home.getByRole('button', { name: 'Moje stoły', exact: true }).click();
+  await home.getByRole('button', { name: 'Nowy stół', exact: true }).click();
+  await home.getByLabel('Nazwa kampanii', { exact: true }).fill('Próba diagnostyki');
+  const pending = run.context.waitForEvent('page', { timeout: 30000 });
+  await home.getByRole('button', { name: 'Stwórz i otwórz stół', exact: true }).click();
+  const table = await pending;
+  await table.getByRole('button', { name: 'Diagnostyka stołu' }).click({ timeout: 30000 });
+  const panel = table.getByRole('dialog', { name: 'Diagnostyka stołu' });
+  await expect(panel.getByRole('table')).toContainText('Wahania');
+  await expect(panel).toContainText('Zapis kampanii');
+  await panel.getByRole('button', { name: 'Zamknij okno' }).click();
+  await table.getByRole('button', { name: 'Zaproś graczy', exact: true }).click();
+  await table.getByLabel('Nazwa nowego gracza', { exact: true }).fill('Ala');
+  await table.getByRole('button', { name: 'Dodaj gracza', exact: true }).click();
+  const invitation = table.getByLabel('Zaproszenie Ala', { exact: true });
+  await expect(invitation).toHaveAttribute('type', 'password');
+  const link = new URL(await invitation.inputValue());
+  expect(Boolean(link.hostname && link.port && link.searchParams.get('join'))).toBe(true);
+  const vpn = table.getByRole('checkbox', { name: 'Tylko przez VPN' });
+  await vpn.click();
+  await expect(table.getByLabel('Adres komputera gospodarza')).toHaveCount(0);
+  await expect(vpn).toBeEnabled();
+  await expect(vpn).toBeChecked();
+  await stop(run);
+  console.log('EXE · panel MG i prywatne zaproszenie z automatycznym adresem działają.');
+}
+
 try {
+  if (process.argv.includes('--diagnostics')) await checkDiagnostics();
+  else await checkLibrary();
+} finally {
+  await cleanup();
+}
+async function checkLibrary() {
   const first = await launch(),
     second = await launch();
   expect(path.resolve(first.state.runtimeDirectory)).not.toBe(
@@ -290,7 +326,8 @@ try {
   console.log(
     'Zamknięcie drugiej instancji nie usuwa pierwszej: kompendium nadal się otwiera. Oba procesy i launchery zakończyły pracę.',
   );
-} finally {
+}
+async function cleanup() {
   for (const run of [...runs].reverse())
     if (!run.closed) {
       try {

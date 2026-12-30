@@ -1,3 +1,4 @@
+import {useMedia} from './Media';
 import { useState } from 'react';
 import type { Scene, Grid } from '../shared/model';
 import { calibrateGrid } from '../shared/map-measurement';
@@ -10,6 +11,7 @@ export function MapCalibration({
   grid: Grid;
   change: (grid: Grid) => void;
 }) {
+  const map=useMedia(scene.mapUrl);
   const [points, setPoints] = useState<{ x: number; y: number }[]>([]),
     [feet, setFeet] = useState(10),
     [error, setError] = useState('');
@@ -56,7 +58,7 @@ export function MapCalibration({
         }}
       >
         <image
-          href={scene.mapUrl}
+          href={map}
           width={scene.width}
           height={scene.height}
           preserveAspectRatio="none"

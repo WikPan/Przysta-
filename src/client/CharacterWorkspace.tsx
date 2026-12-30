@@ -1,3 +1,4 @@
+import {Media} from './Media';
 import { openPanel } from './companion';
 import { usesBlastInvocations } from '../shared/characters';
 import { LightControls } from './LightControls';
@@ -569,7 +570,7 @@ export function CharacterWorkspace({
     <main className="character-workspace" data-testid="character-workspace">
       <header className="character-header">
         {c?.portrait && (
-          <img className="character-header-portrait" src={c.portrait} alt="Portret postaci" />
+          <Media className="character-header-portrait" src={c.portrait} alt="Portret postaci" />
         )}
         <div>
           <span className="eyebrow">TWOJA OPOWIEŚĆ · D&D 2014</span>

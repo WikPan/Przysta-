@@ -1,3 +1,5 @@
+import { vpnPeer } from '../src/server/table-access';
+import { interfaces } from '../src/server/diagnostics';
 import { receiveSnapshots } from '../src/shared/snapshot-stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -884,3 +886,163 @@ it('recovers the last update on an idle table when only the heartbeat reveals a 
   expect(latest?.chat.at(-1)?.text).not.toBe('idle');
   await expect.poll(() => latest?.chat.at(-1)?.text, { timeout: 7500 }).toBe('idle');
 });
+
+it('offers the Tailscale interface ahead of LAN without relying on a public lookup', () => {
+  const v4 = {
+    family: 'IPv4' as const,
+    internal: false,
+    address: '192.168.10.2',
+    netmask: '255.255.255.0',
+    cidr: null,
+    mac: '00:00:00:00:00:00',
+  };
+  expect(
+    interfaces({
+      Ethernet: [v4],
+      Tailscale: [{ ...v4, address: '100.64.10.2' }],
+      lo: [{ ...v4, internal: true }],
+    }),
+  ).toEqual([
+    { ip: '100.64.10.2', kind: 'Tailscale' },
+    { ip: v4.address, kind: 'LAN' },
+  ]);
+});
+it('limits diagnostics and network addresses to the DM and aggregates both windows', async () => {
+  const [dm, owner] = server.engine.state.identities;
+  const host = await connect(dm.credential);
+  const peer = await connect(owner.credential);
+  const panel = await connect(owner.credential);
+  for (const event of ['session:diagnostics', 'session:addresses'])
+    expect((await request(peer.client, event, {})).ok).toBe(false);
+  await request(peer.client, 'chat:message', { text: 'próba', requestId: randomUUID() });
+  const read = async () => {
+    const result = await request<import('../src/shared/diagnostics').Diagnostics>(
+      host.client,
+      'session:diagnostics',
+      {},
+    );
+    if (!result.ok) throw Error(result.error);
+    const data = result.data;
+    for (const p of server.engine.state.identities)
+      expect(JSON.stringify(data)).not.toContain(p.credential);
+    expect(data.timings.compute.count).toBeGreaterThan(0);
+    expect(data.timings.save.count).toBeGreaterThan(0);
+    expect(data.timings.broadcast.count).toBeGreaterThan(0);
+    const user = data.seats.find((p) => p.id === owner.id)!;
+    expect(user.tx).toBeGreaterThan(0);
+    expect(user.rx).toBeGreaterThan(0);
+    return user;
+  };
+  expect(await read()).toMatchObject({ windows: 2, disconnects: 0 });
+  panel.client.disconnect();
+  await expect.poll(read).toMatchObject({ windows: 1, disconnects: 0 });
+  peer.client.disconnect();
+  await expect.poll(read).toMatchObject({ windows: 0, disconnects: 1 });
+});
+it('serves private PNGs only to authorized participants and revokes access', async () => {
+  const [dm, owner, other] = server.engine.state.identities;
+  const auth = (credential: string) => ({ authorization: 'Bearer ' + credential });
+  const get = (url: string, key = '') =>
+    server.app.inject({ method: 'GET', url, headers: auth(key) });
+  const upload = await server.app.inject({
+    method: 'POST',
+    url: '/api/portrait',
+    headers: auth(owner.credential),
+    payload: {
+      data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0c8AAAAASUVORK5CYII=',
+    },
+  });
+  expect(upload.statusCode).toBe(200);
+  const url = upload.json().url;
+  expect((await get(url)).statusCode).toBe(403);
+  expect((await get(url, owner.credential)).statusCode).toBe(200);
+  expect((await get(url, other.credential)).statusCode).toBe(404);
+  const allowed = await get(url, dm.credential);
+  expect(allowed.statusCode).toBe(200);
+  expect(allowed.headers['cache-control']).toContain('no-store');
+  expect(allowed.headers['referrer-policy']).toBe('no-referrer');
+  const player = await connect(other.credential);
+  const character = server.engine.state.characters.find((c) => c.ownerId === other.id)!;
+  expect(
+    (
+      await request(player.client, 'character:save', {
+        requestId: randomUUID(),
+        character: { ...character, portrait: url },
+      })
+    ).ok,
+  ).toBe(false);
+  const png = await readFile('demo/maps/Krypta.png');
+  const map = await server.app.inject({
+    method: 'POST',
+    url: '/api/map',
+    headers: auth(dm.credential),
+    payload: { name: 'prywatna', data: png.toString('base64'), archive: true },
+  });
+  expect(map.statusCode).toBe(200);
+  const path = server.engine.state.compendium.find((e) => e.name === 'prywatna')!.data
+    .mapUrl as string;
+  expect((await get(path, dm.credential)).statusCode).toBe(200);
+  expect((await get(path, other.credential)).statusCode).toBe(404);
+  server.engine.state.scene.mapUrl = path;
+  expect((await get(path, other.credential)).statusCode).toBe(200);
+  server.engine.state.identities.find((p) => p.id === other.id)!.disabled = true;
+  expect((await get(path, other.credential)).statusCode).toBe(403);
+  expect((await get('/assets/maps/campaign.json', dm.credential)).statusCode).toBe(404);
+});
+
+it('requires both the selected Tailscale address and a Tailscale peer', () => {
+  const host = { kind: 'Tailscale' as const, ip: '100.90.10.2' };
+  expect(vpnPeer({ localAddress: host.ip, remoteAddress: '100.100.1.1' }, host)).toBe(true);
+  expect(vpnPeer({ localAddress: host.ip, remoteAddress: '192.168.1.5' }, host)).toBe(false);
+  expect(vpnPeer({ localAddress: '192.168.1.2', remoteAddress: '100.100.1.1' }, host)).toBe(false);
+});
+
+it('enforces VPN on live sockets, HTTP and restart, including adapter loss', async () => {
+  await server.close();
+  const vpn = '127.0.0.2';
+  let online = true;
+  const start = async () => {
+    server = await createApp({
+      directory,
+      networkScan: () => (online ? [{ kind: 'VPN', ip: vpn }] : []),
+    });
+    await server.app.listen({ host: '0.0.0.0', port: 0 });
+    const endpoint = server.app.server.address();
+    if (!endpoint || typeof endpoint === 'string') throw Error();
+    address = 'http://127.0.0.1:' + endpoint.port;
+    return address;
+  };
+  let base = await start();
+  const [dm, owner] = server.engine.state.identities;
+  const admin = (await connect(dm.credential)).client;
+  const guest = (await connect(owner.credential)).client;
+  const mode = (selected: string | null) => request(admin, 'session:access', { selected });
+  expect((await request(guest, 'session:access', { selected: null })).ok).toBe(false);
+  expect((await mode('192.168.0.1')).ok).toBe(false);
+  const route = (ip: string) => base.replace('127.0.0.1', ip);
+  address = route('127.0.0.3');
+  const lan = (await connect(owner.credential)).client;
+  address = route(vpn);
+  const peer = (await connect(owner.credential)).client;
+  expect((await mode(vpn)).ok).toBe(true);
+  await expect.poll(() => lan.connected).toBe(false);
+  expect(peer.connected).toBe(true);
+  expect((await fetch(address + '/api/health')).ok).toBe(true);
+  address = route('127.0.0.3');
+  await expect(
+    fetch(address + '/api/health', { headers: { 'X-Forwarded-For': vpn } }),
+  ).rejects.toThrow();
+  await expect(connect(owner.credential)).rejects.toThrow();
+  online = false;
+  await expect.poll(() => peer.connected, { timeout: 3500 }).toBe(false);
+  await expect(fetch(route(vpn) + '/api/health')).rejects.toThrow();
+  expect(admin.connected).toBe(true);
+  await server.close();
+  base = await start();
+  await expect(fetch(route(vpn) + '/api/health')).rejects.toThrow();
+  const again = (await connect(dm.credential)).client;
+  online = true;
+  expect((await fetch(route(vpn) + '/api/health')).ok).toBe(true);
+  expect((await request(again, 'session:access', { selected: null })).ok).toBe(true);
+  expect((await fetch(route('127.0.0.3') + '/api/health')).ok).toBe(true);
+}, 20000);

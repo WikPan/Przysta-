@@ -1,3 +1,4 @@
+import {Media} from './Media';
 import { abilityScore } from '../shared/character-extras';
 import { designFor } from '../shared/designs';
 import { FeatRule } from './FeatRule';
@@ -46,7 +47,7 @@ export function BuilderPreview({
       <small className="preview-eyebrow">TWOJA KARTA · PODGLĄD NA ŻYWO</small>
       <header>
         <span className="preview-portrait">
-          {portrait ? <img src={portrait} alt="Portret postaci" /> : <UserRound size={34} />}
+          {portrait ? <Media src={portrait} alt="Portret postaci" /> : <UserRound size={34} />}
         </span>
         <div>
           <h3>{name.trim() || 'Twój bohater'}</h3>

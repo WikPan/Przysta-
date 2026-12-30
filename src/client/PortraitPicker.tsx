@@ -1,3 +1,4 @@
+import {Media} from './Media';
 import { useState } from 'react';
 import { ImagePlus, UserRound, Library, X } from 'lucide-react';
 export function PortraitPicker({
@@ -12,7 +13,7 @@ export function PortraitPicker({
   return (
     <div className="portrait-picker">
       <div className="portrait-preview">
-        {value ? <img src={value} alt="Portret postaci" /> : <UserRound size={42} />}
+        {value ? <Media src={value} alt="Portret postaci" /> : <UserRound size={42} />}
       </div>
       <div>
         <label className="button secondary file-button">
@@ -121,7 +122,7 @@ export function PortraitPicker({
                     }
                   }}
                 >
-                  <img src={t.url} alt={t.name} />
+                  <Media token={t.id} src={t.url} alt={t.name} />
                   <span>{t.name}</span>
                 </button>
               ))}
