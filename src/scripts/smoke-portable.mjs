@@ -1,3 +1,5 @@
+import { copyFile, readdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, mkdtemp, readFile, access } from 'node:fs/promises';
@@ -31,6 +33,7 @@ async function launch(binary = executable, expected = version, reuse) {
     stdio: 'ignore',
   });
   const run = {
+    port,
     child,
     directory,
     exit: new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal }))),
@@ -91,7 +94,16 @@ async function stop(run) {
   expect(result.code).toBe(0);
   run.closed = true;
   await run.browser.close().catch(() => {});
-  expect(() => process.kill(run.state.processId, 0)).toThrow();
+  await expect
+    .poll(() => {
+      try {
+        process.kill(run.state.processId, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    })
+    .toBe(true);
 }
 async function checkDiagnostics() {
   const run = await launch();
@@ -370,7 +382,9 @@ async function checkUpgrade() {
   expect(before.characters.some((c) => c.name.includes('Nora'))).toBe(true);
   await stop(old);
   console.log('0.12.0 · saved Nora and campaign');
-  const next = await launch(executable, version, old.directory);
+  const next = process.argv.includes('--swap')
+    ? await exerciseSwap(old.directory)
+    : await launch(executable, version, old.directory);
   expect(next.state.profileId).toBe(before.profileId);
   expect(next.state.characters).toEqual(before.characters);
   expect(next.state.campaigns.some((c) => c.id === id)).toBe(true);
@@ -391,4 +405,73 @@ async function checkUpgrade() {
   });
   await stop(next);
   console.log('Upgrade verified · same profile, Nora, playable campaign, GitHub check');
+}
+
+async function exerciseSwap(profile) {
+  const folder = await mkdtemp(path.resolve('.test-data', 'Przystań z odstępem-'));
+  const target = path.join(folder, 'Moja Przystań.exe');
+  const template = path.resolve('.test-data/swap-restart/TestPortable.exe');
+  await copyFile(template, target);
+  const probe = createServer();
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const restartPort = probe.address().port;
+  process.env.PRZYSTAN_TEST_RESTART_PORT = String(restartPort);
+  process.env.PRZYSTAN_TEST_ASSET = executable;
+  const old = await launch(target, '0.12.1', profile);
+  await new Promise((resolve) => probe.close(resolve));
+  const panel = old.page.getByRole('region', { name: 'Aktualizacje' });
+  await panel.getByRole('button', { name: 'Sprawdź ponownie' }).click({ timeout: 15000 });
+  await panel.getByRole('button', { name: 'Aktualizuj do ' + version }).click({ timeout: 25000 });
+  await expect
+    .poll(
+      async () => old.child.exitCode ?? (await panel.innerText({ timeout: 1000 }).catch(() => -1)),
+      { timeout: 80000, intervals: [500, 1000, 2000] },
+    )
+    .toBe(0);
+  old.closed = true;
+  console.log('Old launcher stopped. Waiting for automatic restart.');
+  const endpoint = 'http://127.0.0.1:' + restartPort;
+  await expect
+    .poll(
+      async () =>
+        fetch(endpoint + '/json/version', { signal: AbortSignal.timeout(1500) })
+          .then((r) => r.ok)
+          .catch(() => false),
+      { timeout: 100000, intervals: [1000] },
+    )
+    .toBe(true);
+  const browser = await chromium.connectOverCDP(endpoint);
+  const context = browser.contexts()[0];
+  await expect
+    .poll(() => context.pages().some((p) => p.url().includes('desktop=home')), { timeout: 30000 })
+    .toBe(true);
+  const page = context.pages().find((p) => p.url().includes('desktop=home'));
+  await expect(page.getByRole('heading', { name: 'Dobry wieczór, podróżniku.' })).toBeVisible({
+    timeout: 30000,
+  });
+  const state = await page.evaluate(() => window.przystanDesktop.state());
+  const run = {
+    browser,
+    context,
+    page,
+    state,
+    exit: new Promise((resolve) => browser.once('disconnected', () => resolve({ code: 0 }))),
+    child: old.child,
+  };
+  runs.push(run);
+  expect(state.version).toBe(version);
+  expect(state.profileId).toBe(old.state.profileId);
+  expect(state.processId).not.toBe(old.state.processId);
+  const hash = async (p) =>
+    createHash('sha256')
+      .update(await readFile(p))
+      .digest('hex');
+  expect(await hash(target)).toBe(await hash(executable));
+  const staging = (await readdir(folder)).find((p) => p.startsWith('.Przystan-'));
+  expect(await hash(path.join(folder, staging, 'Przystan-poprzednia.exe'))).toBe(
+    await hash(template),
+  );
+  expect(await exists(path.join(folder, staging, 'started'))).toBe(true);
+  console.log('Original path, new SHA-256, backup, startup and profile matched');
+  return run;
 }

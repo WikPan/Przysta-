@@ -58,6 +58,10 @@ export class Updater {
     private downloads: string,
     private request = fetch,
   ) {}
+  verified() {
+    if (!this.file || !this.asset) return;
+    return { file: this.file, hash: this.asset.digest.slice(7) };
+  }
   reveal() {
     return this.file;
   }
@@ -116,7 +120,7 @@ export class Updater {
       res = await this.request(target, options);
     }
     if (res.status !== 200 || !res.body) throw Error();
-    const folder = await mkdtemp(path.join(this.downloads, 'Przystan-' + asset.version + '-'));
+    const folder = await mkdtemp(path.join(this.downloads, '.Przystan-' + asset.version + '-'));
     const partial = path.join(folder, 'pobieranie.part');
     const destination = path.join(folder, asset.name);
     try {

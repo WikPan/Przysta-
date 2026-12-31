@@ -27,7 +27,16 @@ export type DesktopState = {
 };
 export type DesktopBackup = { id: string; createdAt: string; bytes: number };
 export type UpdateStatus = {
-  phase: 'checking' | 'available' | 'offline' | 'current' | 'downloading' | 'ready' | 'failed';
+  phase:
+    | 'checking'
+    | 'available'
+    | 'offline'
+    | 'current'
+    | 'downloading'
+    | 'ready'
+    | 'failed'
+    | 'installing'
+    | 'blocked';
   version?: string;
   percent?: number;
 };

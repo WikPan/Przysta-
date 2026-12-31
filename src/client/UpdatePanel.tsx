@@ -4,7 +4,7 @@ import type { UpdateStatus } from '../shared/desktop';
 export function UpdatePanel() {
   const [status, set] = useState<UpdateStatus>({ phase: 'checking' });
   const { phase, version, percent } = status;
-  const active = phase === 'checking' || phase === 'downloading';
+  const active = phase === 'checking' || phase === 'downloading' || phase === 'installing';
   useEffect(() => {
     let alive = true;
     const poll = () =>
@@ -24,13 +24,19 @@ export function UpdatePanel() {
     };
   }, [active]);
   const action =
-    phase === 'ready' ? 'show' : phase === 'available' || phase === 'failed' ? 'download' : 'check';
+    phase === 'ready' || phase === 'blocked'
+      ? 'show'
+      : phase === 'available' || phase === 'failed'
+        ? 'download'
+        : 'check';
   const Icon = action === 'show' ? FolderOpen : action === 'download' ? Download : RefreshCw;
   const label = {
     checking: 'Sprawdzam GitHub…',
     offline: 'Sprawdź ponownie',
     current: 'Sprawdź aktualizacje',
-    available: 'Pobierz ' + version,
+    available: 'Aktualizuj do ' + version,
+    installing: 'Ponowne uruchamianie…',
+    blocked: 'Pokaż plik EXE',
     downloading: 'Pobieranie · ' + percent + '%',
     failed: 'Ponów pobieranie',
     ready: 'Pokaż plik EXE',
@@ -39,9 +45,11 @@ export function UpdatePanel() {
     checking: '',
     offline: 'Nie udało się sprawdzić wersji.',
     current: 'Wersja aktualna',
-    available: 'Dostępna aktualizacja',
+    available: 'Po aktualizacji gra uruchomi się ponownie.',
+    installing: 'Zapisuję dane i sprawdzam plik.',
+    blocked: 'Nie udało się przygotować automatycznej podmiany. Zamknij grę i uruchom pobrany EXE.',
     downloading: 'Przystań ' + version,
-    failed: 'Błąd pobierania lub weryfikacji.',
+    failed: 'Sprawdź połączenie, wolne miejsce i dostęp do folderu gry.',
     ready: 'Plik zweryfikowany. Zamknij grę i uruchom nowy EXE. Zapisy zostają na komputerze.',
   }[phase];
   return (

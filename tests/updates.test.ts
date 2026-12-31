@@ -47,6 +47,7 @@ it('writes only one checked file and reports ready', async () => {
   const u = await make(() => new Response(body));
   expect((await u.wait()).phase).toBe('ready');
   expect(await readFile(u.reveal()!, 'utf8')).toBe(body);
+  expect(u.verified()).toEqual({ file: u.reveal(), hash: asset.digest.slice(7) });
   expect(await readdir(dir)).toHaveLength(1);
 });
 it.each(['samplE', 'sam', 'sampleextra', 'redirect'])(
@@ -57,6 +58,7 @@ it.each(['samplE', 'sam', 'sampleextra', 'redirect'])(
     );
     expect((await u.wait()).phase).toBe('failed');
     expect(u.reveal()).toBeUndefined();
+    expect(u.verified()).toBeUndefined();
     expect(await readdir(dir)).toEqual([]);
   },
 );

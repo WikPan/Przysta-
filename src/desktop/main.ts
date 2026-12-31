@@ -1,3 +1,4 @@
+import { acknowledgeStart, portableFile, prepareSwap } from './portable';
 import { Updater } from './updates';
 import { PersonalAutosave } from './autosave';
 import {
@@ -26,7 +27,34 @@ type Server = Awaited<ReturnType<typeof createApp>>;
 const root = path.resolve(__dirname, '../..');
 const profile = desktopProfile(app.getPath('appData'), process.argv, process.env);
 const test = profile.test;
-const updater = new Updater(app.getVersion(), app.getPath('downloads'));
+const target = app.isPackaged ? portableFile() : undefined;
+const updater = new Updater(
+  app.getVersion(),
+  target ? path.dirname(target) : app.getPath('downloads'),
+);
+let installing = false;
+let swap: Awaited<ReturnType<typeof prepareSwap>> | undefined;
+async function installUpdate() {
+  await updater.wait();
+  const file = updater.verified();
+  if (!file || quitting) {
+    installing = false;
+    return;
+  }
+  updater.state = { phase: 'installing' };
+  try {
+    const finish = await prepareSwap(target!, file, test);
+    if (quitting) {
+      await finish(false);
+      return;
+    }
+    swap = finish;
+    app.quit();
+  } catch {
+    installing = false;
+    updater.state = { phase: 'blocked' };
+  }
+}
 app.setPath('userData', profile.directory);
 app.setName('Przystan');
 let backend: Backend,
@@ -597,11 +625,36 @@ if (!test && !app.requestSingleInstanceLock()) {
           if (event.sender !== home?.webContents) throw Error('Tylko w oknie startowym.');
           const [action] = args;
           if (action === 'check') return updater.start();
-          if (action === 'download') return updater.start(true);
+          if (
+            action === 'download' &&
+            !installing &&
+            ['available', 'failed'].includes(updater.state.phase)
+          ) {
+            if (
+              target &&
+              (games.size || guests.size) &&
+              dialog.showMessageBoxSync(home!, {
+                type: 'question',
+                title: 'Aktualizacja Przystani',
+                message: 'Aktualizacja zapisze dane i zakończy sesję. Kontynuować?',
+                buttons: ['Anuluj', 'Aktualizuj'],
+                defaultId: 0,
+                cancelId: 0,
+              }) !== 1
+            )
+              return updater.state;
+            updater.start(true);
+            if (target) {
+              installing = true;
+              void installUpdate();
+            }
+          }
           const file = updater.reveal();
           if (action === 'show' && file) shell.showItemInFolder(file);
           return updater.state;
         }
+        if (installing && !['state', 'back', 'tokenData'].includes(command))
+          throw Error('Trwa aktualizacja Przystani.');
         const result = serial.then(() => dispatch(command, args));
         serial = result.catch(() => {});
         return result;
@@ -623,6 +676,7 @@ if (!test && !app.requestSingleInstanceLock()) {
         },
         leaveGuest,
       );
+      if (target) home.once('ready-to-show', () => acknowledgeStart(target));
       home.on('close', (event) => {
         if (
           !quitting &&
@@ -669,15 +723,36 @@ if (!test && !app.requestSingleInstanceLock()) {
             try {
               await checkpoint(store, id, g.server.engine.state);
             } catch (e) {
+              if (swap) throw e;
               console.error(`Nie zapisano końcowej kopii kampanii: ${errorText(e)}`);
             }
           }),
           ...(library ? [stopServer(library)] : []),
         ]);
       })
-      .then(() => app.exit(0))
+      .then(async (results) => {
+        if (swap) {
+          const ok = results.every((r) => r.status === 'fulfilled');
+          try {
+            await swap(ok);
+            if (!ok) throw Error('Zapis nie powiódł się.');
+          } catch {
+            dialog.showErrorBox(
+              'Przerwano aktualizację',
+              'Nie udało się potwierdzić zapisu lub uruchomić aktualizatora. Uruchom ponownie dotychczasową wersję.',
+            );
+          }
+        }
+        app.exit(0);
+      })
       .catch((e) => {
         quitting = false;
+        if (swap) {
+          void swap(false).catch(() => {});
+          swap = undefined;
+          installing = false;
+          updater.state = { phase: 'blocked' };
+        }
         dialog.showErrorBox('Nie udało się zapisać karty', errorText(e));
       });
   });

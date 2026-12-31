@@ -1,15 +1,28 @@
 # Aktualizowanie Przystani na Windows
 
-Wersja 0.12.0 wymaga jednorazowego pobrania nowszego pliku z [wydań Przystani](https://github.com/WikPan/Przysta-/releases). Od wersji 0.12.1 aplikacja przy uruchomieniu sprawdza najnowsze wydanie na GitHubie. Błąd sieci nie blokuje gry. Sprawdzenie możesz ponowić w dolnej części lewego panelu na ekranie startowym.
+W przenośnej wersji 0.12.2 i nowszych kliknij **Aktualizuj do…** w lewym panelu ekranu startowego. Gdy stół jest otwarty, potwierdź zakończenie sesji. Zostaw aplikację włączoną do końca pobierania. Po sprawdzeniu pliku Przystań zapisze dane, zamknie się i uruchomi ponownie z tego samego miejsca. Nazwa pliku i cel skrótu pozostaną bez zmian, nawet jeśli nazwa EXE zawiera starszy numer. Aktualną wersję znajdziesz na dole panelu.
 
-1. Kliknij **Pobierz** przy numerze nowej wersji. Na czas pobierania zostaw aplikację otwartą.
-2. Po sprawdzeniu rozmiaru i sumy SHA-256 kliknij **Pokaż plik EXE**.
-3. Dokończ sesję, zamknij starą wersję i uruchom pobrany plik. Jeśli korzystasz ze skrótu, zaktualizuj go.
+Wersja 0.12.1 pobiera nowy plik do Pobranych. Wybierz **Pokaż plik EXE**, zamknij starą wersję i uruchom pobraną. W przypadku 0.12.0 pobierz nową wersję ręcznie ze [strony wydań](https://github.com/WikPan/Przysta-/releases).
 
-Nowy plik znajduje się w osobnym podfolderze systemowego katalogu Pobrane. Na tym samym koncie Windows obie wersje korzystają z profilu w `%APPDATA%\Przystan`. Nie usuwaj tego katalogu. Zmiana komputera lub konta wymaga osobnego przeniesienia danych. Sprawdzanie aktualizacji nie wysyła postaci ani kampanii.
+## Bezpieczeństwo zapisów
+
+Na tym samym koncie Windows aplikacja korzysta z profilu w `%APPDATA%\\Przystan`. Nie usuwaj tego katalogu. Zmiana komputera lub konta wymaga osobnego przeniesienia danych. Sprawdzanie aktualizacji nie wysyła postaci ani kampanii.
+
+Do podmiany potrzebny jest zapisywalny folder na dysku Windows obsługującym zamianę plików. W podfolderze `.Przystan-…` obok EXE znajdziesz kopię `Przystan-poprzednia.exe`. To kopia programu. Kopie kampanii twórz osobno. Po udanym starcie możesz usunąć zbędne kopie programu. Jeśli program nie może przygotować automatycznej podmiany, użyj przycisku **Pokaż plik EXE** lub pobierz wersję ze strony wydań. Brak internetu nie blokuje gry.
 
 ## Publikowanie zgodnego wydania
 
 Zwiększ numer wersji w package.json i package-lock.json. Dla wersji X.Y.Z opublikuj stabilne wydanie z tagiem `vX.Y.Z` i plikiem `Przystan-X.Y.Z-Przenosna.exe` do 512 MiB. Najpierw wgraj plik do szkicu i sprawdź jego sumę SHA-256. Po publikacji oznacz wydanie jako najnowsze. Starszy tag z końcówką `-vpn` i plik z końcówką `-VPN.exe` również są obsługiwane.
 
-Aktualizator korzysta z [API wydań GitHuba](https://docs.github.com/en/rest/releases/releases#get-the-latest-release). Suma kontrolna pochodzi z tego samego wydania. Nie jest podpisem cyfrowym wydawcy. Program nie uruchamia pobranego pliku automatycznie.
+Aktualizator korzysta z [API wydań GitHuba](https://docs.github.com/en/rest/releases/releases#get-the-latest-release). Suma kontrolna pochodzi z tego samego wydania. Nie jest podpisem cyfrowym wydawcy. Podmiana i restart następują po wyborze aktualizacji przez użytkownika.
+
+## Test podmiany na Windows
+
+Po zbudowaniu przenośnego EXE i mając lokalną wersję 0.12.0 do utworzenia starszego zapisu, wykonaj poniższe polecenia.
+
+```powershell
+node_modules/.bin/electron-builder.cmd --config tests/portable-fixture.config.cjs --win portable --x64 --publish never
+node src/scripts/smoke-portable.mjs release/Przystan-0.12.2-Przenosna.exe --upgrade --swap
+```
+
+Test korzysta z oddzielnego profilu, testowego programu startowego z lokalną symulacją GitHuba i właściwego pliku wydania. Nie publikuj pliku TestPortable.exe.
