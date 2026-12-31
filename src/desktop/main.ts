@@ -27,6 +27,19 @@ type Server = Awaited<ReturnType<typeof createApp>>;
 const root = path.resolve(__dirname, '../..');
 const profile = desktopProfile(app.getPath('appData'), process.argv, process.env);
 const test = profile.test;
+// The previous portable launcher may still hold the old test socket during restart.
+const restartPort = Number(process.env.PRZYSTAN_TEST_RESTART_PORT);
+if (
+  test &&
+  process.argv.some((arg) => arg.startsWith('--przystan-restarted=')) &&
+  app.commandLine.hasSwitch('remote-debugging-port') &&
+  Number.isInteger(restartPort) &&
+  restartPort >= 1024 &&
+  restartPort <= 65535
+) {
+  app.commandLine.removeSwitch('remote-debugging-port');
+  app.commandLine.appendSwitch('remote-debugging-port', String(restartPort));
+}
 const target = app.isPackaged ? portableFile() : undefined;
 const updater = new Updater(
   app.getVersion(),

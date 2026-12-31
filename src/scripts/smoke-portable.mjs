@@ -356,7 +356,12 @@ async function cleanup() {
 }
 
 async function checkUpgrade() {
-  const old = await launch(path.resolve('release/Przystan-0.12.0-VPN.exe'), '0.12.0');
+  const live = process.argv.includes('--github');
+  const source = live ? '0.12.2' : '0.12.0';
+  const original = path.resolve(
+    live ? 'release/Przystan-0.12.2-Przenosna.exe' : 'release/Przystan-0.12.0-VPN.exe',
+  );
+  const old = await launch(original, source);
   await old.page.evaluate(() => window.przystanDesktop.library('manager'));
   await expect
     .poll(() => old.context.pages().some((p) => p.url().includes('view=manager')), {
@@ -381,10 +386,22 @@ async function checkUpgrade() {
   const before = await old.page.evaluate(() => window.przystanDesktop.state());
   expect(before.characters.some((c) => c.name.includes('Nora'))).toBe(true);
   await stop(old);
-  console.log('0.12.0 · saved Nora and campaign');
-  const next = process.argv.includes('--swap')
-    ? await exerciseSwap(old.directory)
-    : await launch(executable, version, old.directory);
+  console.log(source, '· saved Nora and campaign');
+  const save = path.join(before.dataDirectory, 'campaigns', id, 'campaign.json');
+  const readNora = async () =>
+    JSON.parse(
+      await readFile(path.join(before.dataDirectory, 'library', 'campaign.json'), 'utf8'),
+    ).characters.find((c) => c.name === 'Nora');
+  const nora = await readNora();
+  expect(nora).toBeDefined();
+  const saved = await readFile(save, 'utf8');
+  const next =
+    live || process.argv.includes('--swap')
+      ? await exerciseSwap(old.directory, live ? original : null)
+      : await launch(executable, version, old.directory);
+  expect((await readFile(save, 'utf8')) === saved).toBe(true);
+  expect(await readNora()).toEqual(nora);
+  console.log('Campaign file byte-identical and full character unchanged');
   expect(next.state.profileId).toBe(before.profileId);
   expect(next.state.characters).toEqual(before.characters);
   expect(next.state.campaigns.some((c) => c.id === id)).toBe(true);
@@ -407,27 +424,34 @@ async function checkUpgrade() {
   console.log('Upgrade verified · same profile, Nora, playable campaign, GitHub check');
 }
 
-async function exerciseSwap(profile) {
+async function exerciseSwap(profile, live) {
   const folder = await mkdtemp(path.resolve('.test-data', 'Przystań z odstępem-'));
   const target = path.join(folder, 'Moja Przystań.exe');
-  const template = path.resolve('.test-data/swap-restart/TestPortable.exe');
+  const template = live || path.resolve('.test-data/swap-restart/TestPortable.exe');
   await copyFile(template, target);
   const probe = createServer();
   await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
   const restartPort = probe.address().port;
   process.env.PRZYSTAN_TEST_RESTART_PORT = String(restartPort);
-  process.env.PRZYSTAN_TEST_ASSET = executable;
-  const old = await launch(target, '0.12.1', profile);
+  if (!live) process.env.PRZYSTAN_TEST_ASSET = executable;
+  const old = await launch(target, live ? '0.12.2' : '0.12.1', profile);
   await new Promise((resolve) => probe.close(resolve));
   const panel = old.page.getByRole('region', { name: 'Aktualizacje' });
   await panel.getByRole('button', { name: 'Sprawdź ponownie' }).click({ timeout: 15000 });
+  console.log(live ? 'Checking public GitHub release' : 'Checking fixture');
   await panel.getByRole('button', { name: 'Aktualizuj do ' + version }).click({ timeout: 25000 });
   await expect
     .poll(
-      async () => old.child.exitCode ?? (await panel.innerText({ timeout: 1000 }).catch(() => -1)),
-      { timeout: 80000, intervals: [500, 1000, 2000] },
+      async () => {
+        if (old.child.exitCode !== null) return old.child.exitCode;
+        const text = await panel.innerText({ timeout: 1000 }).catch(() => '');
+        if (text.includes('Ponów pobieranie') || text.includes('Pokaż plik EXE')) return 1;
+        return -1;
+      },
+      { timeout: 600000, intervals: [500, 1000, 2000] },
     )
-    .toBe(0);
+    .not.toBe(-1);
+  expect(old.child.exitCode).toBe(0);
   old.closed = true;
   console.log('Old launcher stopped. Waiting for automatic restart.');
   const endpoint = 'http://127.0.0.1:' + restartPort;

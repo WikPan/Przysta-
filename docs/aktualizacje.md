@@ -22,7 +22,17 @@ Po zbudowaniu przenośnego EXE i mając lokalną wersję 0.12.0 do utworzenia st
 
 ```powershell
 node_modules/.bin/electron-builder.cmd --config tests/portable-fixture.config.cjs --win portable --x64 --publish never
-node src/scripts/smoke-portable.mjs release/Przystan-0.12.2-Przenosna.exe --upgrade --swap
+node src/scripts/smoke-portable.mjs release/Przystan-0.12.3-Przenosna.exe --upgrade --swap
 ```
 
 Test korzysta z oddzielnego profilu, testowego programu startowego z lokalną symulacją GitHuba i właściwego pliku wydania. Nie publikuj pliku TestPortable.exe.
+
+### Próba z opublikowanym wydaniem 0.12.3
+
+W katalogu release umieść oryginalne wydanie 0.12.2 i lokalny plik 0.12.3 do porównania sumy kontrolnej. Gdy najnowszym publicznym wydaniem jest 0.12.3, uruchom poniższe polecenie.
+
+```powershell
+node src/scripts/smoke-portable.mjs release/Przystan-0.12.3-Przenosna.exe --upgrade --github
+```
+
+Test tworzy profil w .test-data, zapisuje postać i stół, aktualizuje kopię programu przez GitHub i sprawdza samoczynny restart. Porównuje plik kampanii przed otwarciem stołu, pełną kartę, identyfikator profilu oraz sumy EXE i kopii. Oddzielny port sterowania po restarcie dotyczy tylko testu.
